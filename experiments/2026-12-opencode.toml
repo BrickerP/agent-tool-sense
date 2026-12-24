@@ -1,0 +1,10 @@
+id = "2026-12-opencode"
+release = "2026-12"
+kind = "opencode_probe"
+arms = ["bare"]
+models = ["claude-opus-5-5", "gpt-6-3-astra", "deepseek-v4-1-flash"]
+scenarios = "core_probe"
+repeats = 3
+seed = 20261202
+time_scale = 1.0
+require_lock = false

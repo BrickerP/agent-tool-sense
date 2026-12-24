@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-tool-sense"
+version = "0.1.0"
+description = "Real CLI command distributions and controlled real-shell tool-ergonomics benchmark for AI coding models."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+ats = "agent_tool_sense.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

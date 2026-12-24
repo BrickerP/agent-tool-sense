@@ -1,0 +1,15 @@
+id = "2026-12"
+title = "Agent Tool Sense — December 2026 (L5)"
+protocol = "protocols/2026-12.md"
+field_data = "data/field/2026-12.json"
+experiments = ["2026-12-l5-paired"]
+opencode_experiment = "2026-12-opencode"
+status = "confirmatory"
+
+[analysis]
+alpha = 0.05
+holm_family = true
+min_effect_points = 5.0
+power_target = 0.80
+bootstrap_resamples = 5000
+seed = 20261224

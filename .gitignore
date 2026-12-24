@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+_site/
+.env
+.env.*
+!.env.example
+.DS_Store
+data/traces/*/.tmp*
+*.log

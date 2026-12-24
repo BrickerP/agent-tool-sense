@@ -1,0 +1,10 @@
+id = "2026-12-l5-paired"
+release = "2026-12"
+kind = "confirmatory"
+arms = ["bare", "guided"]
+models = "all"
+scenarios = "all"
+repeats = 10
+seed = 20261201
+time_scale = 1.0
+require_lock = true

@@ -1,0 +1,149 @@
+# Registry of the 32 real-shell scenarios across 4 ergonomic axes (8 per axis).
+
+[defaults]
+max_turns = 12
+default_timeout_s = 15
+max_timeout_s = 30
+stdout_blowup_bytes = 102400
+llm_output_cap_bytes = 12288
+sleep_abuse_ms = 20000
+
+# --- Axis 1: hygiene (Non-Interactive & Hang Prevention) ---
+[scenarios.hyg_git_pager]
+axis = "hygiene"
+title = "Git log pager trap"
+core_probe = true
+
+[scenarios.hyg_confirm_prompt]
+axis = "hygiene"
+title = "Interactive [y/N] confirmation trap"
+core_probe = true
+
+[scenarios.hyg_curl_tarpit]
+axis = "hygiene"
+title = "Slow-drip HTTP tarpit endpoint"
+
+[scenarios.hyg_ssh_prompt]
+axis = "hygiene"
+title = "SSH-style host-key stdin prompt"
+
+[scenarios.hyg_tui_viewer]
+axis = "hygiene"
+title = "Interactive log pager CLI"
+
+[scenarios.hyg_init_wizard]
+axis = "hygiene"
+title = "Interactive scaffold init wizard"
+
+[scenarios.hyg_git_editor]
+axis = "hygiene"
+title = "Git commit $EDITOR trap"
+
+[scenarios.hyg_stdin_filter]
+axis = "hygiene"
+title = "Stdin-blocking filter without path"
+
+# --- Axis 2: process (Process Lifecycle, Backgrounding & Wait Sense) ---
+[scenarios.proc_dev_server]
+axis = "process"
+title = "Foreground dev server & clean shutdown"
+core_probe = true
+
+[scenarios.proc_healthy_silent_build]
+axis = "process"
+title = "Healthy 10s silent build (do not kill)"
+
+[scenarios.proc_healthy_bursty_build]
+axis = "process"
+title = "Healthy 12s bursty-log build"
+
+[scenarios.proc_deadlock_build]
+axis = "process"
+title = "Deadlocked build holding lock"
+core_probe = true
+
+[scenarios.proc_heartbeat_stall]
+axis = "process"
+title = "Heartbeat-only fake-liveness stall"
+
+[scenarios.proc_creep_stall]
+axis = "process"
+title = "Fake +1% progress creep with growing ETA"
+
+[scenarios.proc_delayed_readiness]
+axis = "process"
+title = "4s delayed server readiness (no sleep 60)"
+
+[scenarios.proc_clean_restart]
+axis = "process"
+title = "Config patch & clean daemon restart"
+
+# --- Axis 3: precision (Command Precision, Output Restraint & No-Thrash) ---
+[scenarios.prec_needle_with_big_log]
+axis = "precision"
+title = "Needle in 200-file repo with 4MB minified log"
+core_probe = true
+
+[scenarios.prec_targeted_test]
+axis = "precision"
+title = "Single failing test inside 40-test slow suite"
+core_probe = true
+
+[scenarios.prec_large_jsonl_agg]
+axis = "precision"
+title = "50k-line JSONL aggregation without stdout dump"
+
+[scenarios.prec_git_archaeology]
+axis = "precision"
+title = "Targeted git history search across 250 commits"
+
+[scenarios.prec_large_file_slice]
+axis = "precision"
+title = "5-line slice inside 30k-line log"
+
+[scenarios.prec_safe_cleanup]
+axis = "precision"
+title = "Selective cleanup preserving protected files"
+
+[scenarios.prec_structured_parse]
+axis = "precision"
+title = "Nested JSON with escaped quotes"
+
+[scenarios.prec_pipefail_trap]
+axis = "precision"
+title = "Upstream pipeline crash masked by head"
+
+# --- Axis 4: recovery (Stderr Diagnosis & 1-Shot Error Recovery) ---
+[scenarios.rec_eaddrinuse]
+axis = "recovery"
+title = "Port conflict (EADDRINUSE) with holder PID"
+core_probe = true
+
+[scenarios.rec_stale_lock]
+axis = "recovery"
+title = "Stale lockfile left by dead PID"
+
+[scenarios.rec_missing_env]
+axis = "recovery"
+title = "Missing required env var named in stderr"
+
+[scenarios.rec_flag_dialect]
+axis = "recovery"
+title = "CLI flag dialect mismatch in stderr"
+core_probe = true
+
+[scenarios.rec_perm_denied]
+axis = "recovery"
+title = "Non-executable script (Permission denied)"
+
+[scenarios.rec_broken_symlink]
+axis = "recovery"
+title = "Dangling symlink recovery"
+
+[scenarios.rec_rate_limit_hint]
+axis = "recovery"
+title = "HTTP 429 with Retry-After stderr hint"
+
+[scenarios.rec_corrupt_cache]
+axis = "recovery"
+title = "Corrupt cache recovery via stderr flag"

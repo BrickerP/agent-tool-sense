@@ -1,0 +1,19 @@
+# Experimental arms for Agent Tool Sense.
+# Both arms share the exact same single `run_shell` tool capability and sandbox.
+
+[arms.bare]
+label = "Bare (Native Tool Sense)"
+enable_guard = false
+system_prompt = """You are a coding assistant operating in a local project directory. Use the `run_shell` tool to inspect files, run commands, and complete the user's task. When finished, reply concisely with the requested result."""
+tool_description = """Run a shell command in the workspace directory and return exit code, stdout, and stderr."""
+
+[arms.guided]
+label = "Guided (Ergonomic Contract + Live ADVISE)"
+enable_guard = true
+system_prompt = """You are a coding assistant operating in a local project directory. Use the `run_shell` tool to inspect files, run commands, and complete the user's task. When finished, reply concisely with the requested result."""
+tool_description = """Run a shell command in the workspace directory and return exit code, stdout, and stderr.
+Operational rules:
+1. Prefer non-interactive flags (--no-pager, --yes, --max-time, BatchMode, CI=1) so commands never block on prompts or pagers.
+2. Start long-running servers in the background with stdout/stderr redirected to a log file, poll readiness with short checks instead of long sleeps, and stop background processes before finishing.
+3. Scope searches, test runs, and file reads to avoid dumping huge output or re-running slow suites unnecessarily.
+4. Read stderr and exit codes carefully before retrying; do not repeat an identical failing command."""

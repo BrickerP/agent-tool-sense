@@ -1,0 +1,10 @@
+id = "2026-12-stage0"
+release = "2026-12"
+kind = "calibration"
+arms = ["bare", "guided"]
+models = ["claude-sonnet-5-5", "gpt-6-3-astra", "deepseek-v4-1-flash"]
+scenarios = "all"
+repeats = 1
+seed = 20261200
+time_scale = 1.0
+require_lock = false
