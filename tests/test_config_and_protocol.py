@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class ConfigAndProtocolTests(unittest.TestCase):
     def test_models_registry_has_10_models_4_pools_and_zero_secrets(self) -> None:
         providers, models = load_models(ROOT)
-        self.assertEqual(set(providers.keys()), {"oneapi_claude", "oneapi_codex", "oneapi_gemini", "oneapi_chat"})
+        self.assertEqual(set(providers.keys()), {"oneapi_claude", "oneapi_codex", "oneapi_chat_a", "oneapi_chat_b"})
         self.assertEqual(len(models), 10)
         for prov in providers.values():
             self.assertLessEqual(prov.max_concurrency, 3)

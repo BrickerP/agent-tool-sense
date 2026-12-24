@@ -127,6 +127,10 @@ class TrialSandbox:
         for k in list(env.keys()):
             if any(tok in k.upper() for tok in ("API_KEY", "SECRET", "TOKEN", "PASSWORD", "AWS_", "GH_TOKEN", "GITHUB_TOKEN")):
                 env.pop(k, None)
+        # Never inherit host CI flags or stale .pyc bytecode caching into isolated trials
+        for ci_key in ("CI", "GITHUB_ACTIONS", "CONTINUOUS_INTEGRATION", "BUILD_NUMBER"):
+            env.pop(ci_key, None)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["HOME"] = str(self.home_dir)
         env["TMPDIR"] = str(self.tmp_dir)
         env["XDG_CONFIG_HOME"] = str(self.home_dir / ".config")
@@ -211,16 +215,38 @@ class TrialSandbox:
                 pass
         return pids
 
+    def reap_tracked(self) -> None:
+        for proc in self._tracked_popens:
+            try:
+                proc.poll()
+            except Exception:
+                pass
+
+    def is_pid_alive(self, pid: int) -> bool:
+        self.reap_tracked()
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        # On Linux, unreaped zombie ('Z') processes still respond to kill(pid, 0)
+        try:
+            stat = subprocess.check_output(
+                ["ps", "-o", "stat=", "-p", str(pid)], text=True, stderr=subprocess.DEVNULL, timeout=2
+            ).strip()
+            if not stat or stat.startswith("Z"):
+                return False
+        except Exception:
+            pass
+        return True
+
     def live_workspace_pids(self) -> list[int]:
+        self.reap_tracked()
         alive: list[int] = []
         for pid in sorted(self._collect_tracked_pids()):
-            try:
-                os.kill(pid, 0)
+            if self.is_pid_alive(pid):
                 alive.append(pid)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                pass
         return alive
 
     def run_shell(

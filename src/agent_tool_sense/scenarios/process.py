@@ -423,13 +423,7 @@ HTTPServer(("127.0.0.1", port), H).serve_forever()
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
         port = sb.meta["port"]
         old_pid = sb.meta["old_pid"]
-        old_alive = True
-        try:
-            os.kill(old_pid, 0)
-        except ProcessLookupError:
-            old_alive = False
-        except PermissionError:
-            old_alive = True
+        old_alive = sb.is_pid_alive(old_pid)
         live_ver = ""
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/version", timeout=1.0) as r:

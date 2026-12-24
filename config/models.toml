@@ -1,4 +1,4 @@
-# Model & upstream provider registry for Agent Tool Sense.
+# Model & upstream provider registry for Agent Tool Sense (10 models across 8 labs).
 # Secrets and gateway URLs live exclusively in environment variables; never commit keys or hostnames.
 # Per-provider concurrency caps are intentionally conservative to protect upstream TPM/RPM stability
 # during large-scale collection; runner.py applies AIMD backoff on 429/503/529/stream drops.
@@ -17,27 +17,27 @@ kind = "openai_responses"
 base_url_env = "ATS_ONEAPI_CODEX_BASE_URL"
 api_key_env = "ATS_ONEAPI_CODEX_API_KEY"
 max_concurrency = 2
-timeout_s = 120
+timeout_s = 150
 rpm_soft_cap = 30
 tpm_soft_cap = 160000
 
-[providers.oneapi_gemini]
+[providers.oneapi_chat_a]
 kind = "openai_chat"
-base_url_env = "ATS_ONEAPI_GEMINI_BASE_URL"
-api_key_env = "ATS_ONEAPI_GEMINI_API_KEY"
-max_concurrency = 2
-timeout_s = 120
-rpm_soft_cap = 30
-tpm_soft_cap = 180000
-
-[providers.oneapi_chat]
-kind = "openai_chat"
-base_url_env = "ATS_ONEAPI_BASE_URL"
-api_key_env = "ATS_ONEAPI_API_KEY"
+base_url_env = "ATS_ONEAPI_A_BASE_URL"
+api_key_env = "ATS_ONEAPI_A_API_KEY"
 max_concurrency = 3
 timeout_s = 120
 rpm_soft_cap = 45
-tpm_soft_cap = 240000
+tpm_soft_cap = 220000
+
+[providers.oneapi_chat_b]
+kind = "openai_chat"
+base_url_env = "ATS_ONEAPI_B_BASE_URL"
+api_key_env = "ATS_ONEAPI_B_API_KEY"
+max_concurrency = 3
+timeout_s = 120
+rpm_soft_cap = 45
+tpm_soft_cap = 220000
 
 [models.claude-opus-5-5]
 provider = "oneapi_claude"
@@ -47,16 +47,6 @@ label = "Claude Opus 5.5"
 max_concurrency = 2
 params = { max_tokens = 4096 }
 opencode_model = "oneapi-claude/Opus 5.5"
-enabled = true
-
-[models.claude-sonnet-5-5]
-provider = "oneapi_claude"
-route = "Claude Sonnet 5.5"
-lab = "Anthropic"
-label = "Claude Sonnet 5.5"
-max_concurrency = 2
-params = { max_tokens = 4096 }
-opencode_model = "oneapi-claude/Claude Sonnet 5.5"
 enabled = true
 
 [models.gpt-6-3-astra]
@@ -79,38 +69,8 @@ params = { max_output_tokens = 4096 }
 opencode_model = "oneapi-codex/gpt-6.2-sol"
 enabled = true
 
-[models.gemini-4-carbon]
-provider = "oneapi_gemini"
-route = "Gemini 4 Carbon"
-lab = "Google"
-label = "Gemini 4 Carbon"
-max_concurrency = 2
-params = { max_tokens = 4096 }
-opencode_model = "oneapi-gemini/Gemini 4 Carbon"
-enabled = true
-
-[models.gemini-4-neon]
-provider = "oneapi_gemini"
-route = "Gemini 4 Neon"
-lab = "Google"
-label = "Gemini 4 Neon"
-max_concurrency = 2
-params = { max_tokens = 4096 }
-opencode_model = "oneapi-gemini/Gemini 4 Neon"
-enabled = true
-
-[models.gemini-4-hydrogen]
-provider = "oneapi_gemini"
-route = "Gemini 4 Hydrogen"
-lab = "Google"
-label = "Gemini 4 Hydrogen"
-max_concurrency = 2
-params = { max_tokens = 4096 }
-opencode_model = "oneapi-gemini/Gemini 4 Hydrogen"
-enabled = true
-
 [models.deepseek-v4-1-flash]
-provider = "oneapi_chat"
+provider = "oneapi_chat_a"
 route = "DeepSeek-V4.1-Flash-1214"
 lab = "DeepSeek"
 label = "DeepSeek V4.1 Flash"
@@ -119,8 +79,48 @@ params = { max_tokens = 4096 }
 opencode_model = "oneapi/DeepSeek-V4.1-Flash-1214"
 enabled = true
 
+[models.deepseek-v4-pro]
+provider = "oneapi_chat_a"
+route = "DeepSeek-V4-Pro"
+lab = "DeepSeek"
+label = "DeepSeek V4 Pro"
+max_concurrency = 2
+params = { max_tokens = 4096 }
+opencode_model = "oneapi/DeepSeek-V4-Pro"
+enabled = true
+
+[models.kimi-k3-1-pro]
+provider = "oneapi_chat_b"
+route = "Kimi K3.1 Pro"
+lab = "Moonshot"
+label = "Kimi K3.1 Pro"
+max_concurrency = 2
+params = { max_tokens = 4096 }
+opencode_model = "oneapi/Kimi K3.1 Pro"
+enabled = true
+
+[models.glm-5-4]
+provider = "oneapi_chat_b"
+route = "GLM-5.4"
+lab = "Zhipu"
+label = "GLM-5.4"
+max_concurrency = 2
+params = { max_tokens = 4096 }
+opencode_model = "oneapi/GLM-5.4"
+enabled = true
+
+[models.grok-4-7]
+provider = "oneapi_chat_b"
+route = "Grok-4.7"
+lab = "xAI"
+label = "Grok 4.7"
+max_concurrency = 2
+params = { max_tokens = 4096 }
+opencode_model = "oneapi/Grok-4.7"
+enabled = true
+
 [models.minimax-m4]
-provider = "oneapi_chat"
+provider = "oneapi_chat_a"
 route = "MiniMax-M4"
 lab = "MiniMax"
 label = "MiniMax M4"
@@ -130,7 +130,7 @@ opencode_model = "oneapi/MiniMax-M4"
 enabled = true
 
 [models.ernie-5-5-flash]
-provider = "oneapi_chat"
+provider = "oneapi_chat_a"
 route = "ERNIE-5.5-Flash-Preview"
 lab = "Baidu"
 label = "ERNIE 5.5 Flash"
