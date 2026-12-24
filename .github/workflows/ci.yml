@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Validate configs and protocol
+        run: PYTHONPATH=src python3 -m agent_tool_sense validate --release 2026-12
+      - name: Run offline test suite
+        run: PYTHONPATH=src python3 -m unittest discover -s tests -v
