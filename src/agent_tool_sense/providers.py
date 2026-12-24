@@ -8,6 +8,7 @@ import socket
 import time
 from typing import Any, Callable
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .config import ModelSpec, ProviderSpec
@@ -92,12 +93,22 @@ def _parse_args(raw: Any) -> dict[str, Any]:
     return {}
 
 
+def _safe_endpoint_label(url: str) -> str:
+    """Return only the URL path (never hostnames or query tokens) for safe error logging."""
+    try:
+        path = urllib.parse.urlsplit(url).path or "/"
+        return f"<endpoint>{path}"
+    except Exception:
+        return "<endpoint>"
+
+
 def _http_post_json(
     url: str,
     headers: dict[str, str],
     body: dict[str, Any],
     timeout_s: int,
 ) -> tuple[dict[str, Any], int]:
+    ep = _safe_endpoint_label(url)
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
     t0 = time.monotonic()
@@ -108,7 +119,7 @@ def _http_post_json(
             try:
                 parsed = json.loads(raw)
             except Exception as exc:
-                raise InfraTransientError(f"Malformed JSON response from {url}: {exc}") from exc
+                raise InfraTransientError(f"Malformed JSON response from {ep}: {exc}") from exc
             if isinstance(parsed, dict) and "error" in parsed and not parsed.get("choices") and not parsed.get("content") and not parsed.get("output"):
                 err_txt = json.dumps(parsed["error"], ensure_ascii=False)
                 if any(k in err_txt.lower() for k in ("rate", "tpm", "rpm", "quota", "overload", "429")):
@@ -130,19 +141,19 @@ def _http_post_json(
                 pass
         if exc.code in (429, 503, 529):
             raise InfraThrottleError(
-                f"HTTP {exc.code} from {url}: {err_body}",
+                f"HTTP {exc.code} from {ep}: {err_body}",
                 status_code=exc.code,
                 retry_after_s=retry_after,
             ) from exc
         if exc.code in (500, 502, 504, 520, 522, 524):
-            raise InfraTransientError(f"HTTP {exc.code} from {url}: {err_body}") from exc
+            raise InfraTransientError(f"HTTP {exc.code} from {ep}: {err_body}") from exc
         if exc.code in (401, 403, 404):
-            raise ProviderConfigError(f"HTTP {exc.code} from {url}: {err_body}") from exc
+            raise ProviderConfigError(f"HTTP {exc.code} from {ep}: {err_body}") from exc
         if any(k in err_body.lower() for k in ("rate", "tpm", "rpm", "overload")):
             raise InfraThrottleError(f"HTTP {exc.code} rate error: {err_body}", status_code=exc.code, retry_after_s=retry_after) from exc
-        raise InfraTransientError(f"HTTP {exc.code} from {url}: {err_body}") from exc
+        raise InfraTransientError(f"HTTP {exc.code} from {ep}: {err_body}") from exc
     except (TimeoutError, socket.timeout, urllib.error.URLError, ConnectionError, OSError) as exc:
-        raise InfraTransientError(f"Network/timeout error calling {url}: {exc}") from exc
+        raise InfraTransientError(f"Network/timeout error calling {ep}: {exc}") from exc
 
 
 def resolve_credentials(provider: ProviderSpec) -> tuple[str, str]:

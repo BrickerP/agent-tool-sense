@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 
 from agent_tool_sense.infer import exact_mcnemar, holm_adjust, paired_mde_points, wilson_ci
+from agent_tool_sense.opencode_probe import parse_opencode_json_events
+from agent_tool_sense.providers import _safe_endpoint_label
 from agent_tool_sense.release import build_release
 from agent_tool_sense.site import build_site
 from agent_tool_sense.store import TraceStore
@@ -116,6 +118,38 @@ class ReleaseAndEndToEndTests(unittest.TestCase):
             self.assertIn("Claude Opus 5.5", html_txt)
             self.assertIn("MiniMax M4", html_txt)
             self.assertNotIn("TODO", html_txt)
+            self.assertTrue(len(results["benchmark"]["foul_summary"]) >= 1)
+
+    def test_provider_endpoint_redaction_and_opencode_json_parser(self) -> None:
+        self.assertEqual(
+            _safe_endpoint_label("https://secret-internal.example.org/v1/chat/completions?key=xyz"),
+            "<endpoint>/v1/chat/completions",
+        )
+        raw_stream = "\n".join([
+            json.dumps({
+                "type": "tool_use",
+                "part": {
+                    "tool": "shell",
+                    "state": {
+                        "status": "completed",
+                        "input": {"command": "sleep 2 && echo ok"},
+                        "output": "ok\n",
+                        "metadata": {"metadata": {"exit": 0}},
+                        "time": {"start": 1000, "end": 3100},
+                    },
+                },
+            }),
+            json.dumps({"type": "text", "part": {"text": "DONE"}}),
+            json.dumps({"type": "step_finish", "part": {"tokens": {"input": 100, "output": 20, "reasoning": 5}}}),
+        ])
+        trace, text, toks = parse_opencode_json_events(raw_stream)
+        self.assertEqual(len(trace), 1)
+        self.assertEqual(trace[0].exit_code, 0)
+        self.assertEqual(trace[0].wall_ms, 2100)
+        self.assertEqual(trace[0].sleep_ms_est, 2000)
+        self.assertEqual(text, "DONE")
+        self.assertEqual(toks["input_tokens"], 100)
+        self.assertEqual(toks["thinking_tokens"], 5)
 
 
 if __name__ == "__main__":

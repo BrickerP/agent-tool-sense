@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.11+ standard library only (`tomllib`, `sqlite3`, `subprocess`, `http.server`, `urllib.request`, `concurrent.futures`, `unittest`, `hashlib`, `json`, `math`, `signal`, `os`, `tempfile`, `pathlib`); GitHub Actions (Python 3.11 & 3.12) + GitHub Pages; local headless Chrome only for optional share-card PNG rendering.
 
-**Spec:** [agent_tool_sense_design_spec.md](file:///Users/yupeng/.gemini/antigravity/brain/cdb43d97-70cf-4102-95a5-00cc3f7e37ec/agent_tool_sense_design_spec.md)
+**Spec:** [2026-12-24-agent-tool-sense-design.md](../specs/2026-12-24-agent-tool-sense-design.md)
 
 ## Global Constraints
 - Pure Python 3.11+ standard library only — zero third-party runtime dependencies in `pyproject.toml`.

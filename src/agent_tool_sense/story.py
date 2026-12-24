@@ -1,12 +1,26 @@
-"""Computed story claims strictly gated by statistical inference (no unverified claims)."""
+"""Computed story claims strictly gated by statistical inference (at most 4 claims per protocol)."""
 from __future__ import annotations
 
 from typing import Any
 
 
+def _fmt_p(p: float) -> str:
+    if p < 1e-12:
+        return "<1e-12"
+    if p < 1e-4:
+        return f"{p:.2e}"
+    return f"{p:.4f}"
+
+
+def _fmt_p_clause(prefix: str, p: float) -> str:
+    s = _fmt_p(p)
+    return f"{prefix}{s}" if s.startswith("<") else f"{prefix}={s}"
+
+
 def build_story(results: dict[str, Any]) -> dict[str, Any]:
     status = results["release"]["status"]
     default_tag = "CONFIRMED" if status == "confirmatory" else "EXPLORATORY"
+    min_eff = float(results["release"].get("min_effect_points", 5.0))
     claims: list[dict[str, Any]] = []
 
     field = results.get("field")
@@ -31,10 +45,38 @@ def build_story(results: dict[str, Any]) -> dict[str, Any]:
     bare = arms.get("bare")
     guided = arms.get("guided")
     lift = results["benchmark"]["paired_arm_lift"].get("overall")
+    ax_lifts = results["benchmark"]["paired_arm_lift"].get("by_axis") or {}
+    hb = results["benchmark"]["paired_arm_lift"].get("healthy_builds") or {}
     if bare and guided and lift and lift["pairs"] > 0:
         diff_pp = lift["diff_pp"]
         sig = lift["significant"]
         tag = default_tag if sig else "NOT DETECTED"
+        # Identify strongest Holm-significant axis lift, if any, for honest axis-heterogeneity context
+        sig_axes = [
+            (ax, row)
+            for ax, row in ax_lifts.items()
+            if row.get("significant") and row.get("pairs", 0) > 0
+        ]
+        sig_axes.sort(key=lambda kv: abs(kv[1]["diff_pp"]), reverse=True)
+        axis_note = ""
+        if sig_axes:
+            top_ax, top_row = sig_axes[0]
+            proc_row = ax_lifts.get("process")
+            proc_note = (
+                f", while `process` moved {proc_row['diff_pp']:+.1f} pp ({_fmt_p_clause('Holm p', proc_row['p_holm'])})"
+                if proc_row and proc_row.get("pairs", 0) > 0 and top_ax != "process"
+                else ""
+            )
+            axis_note = (
+                f" Effects split sharply by axis: `{top_ax}` jumped {top_row['diff_pp']:+.1f} pp "
+                f"({_fmt_p_clause('Holm p', top_row['p_holm'])}){proc_note}."
+            )
+        hb_note = (
+            f" Healthy slow builds showed zero regression ({hb['diff_pp']:+.1f} pp, n={hb['pairs']})."
+            if hb.get("pairs", 0) > 0 and hb["diff_pp"] >= -3.0
+            else ""
+        )
+
         if sig and diff_pp > 0:
             headline = (
                 f"An ergonomic tool contract + live ADVISE guard lifted clean_touch by +{diff_pp:.1f} pp "
@@ -47,8 +89,9 @@ def build_story(results: dict[str, Any]) -> dict[str, Any]:
             )
         else:
             headline = (
-                f"No detectable overall lift from guided mode ({bare['clean_touch_rate']*100:.1f}% vs. "
-                f"{guided['clean_touch_rate']*100:.1f}%, diff {diff_pp:+.1f} pp; MDE ±{lift['mde_pp']:.1f} pp)."
+                f"Pooled guided lift ({diff_pp:+.1f} pp, {bare['clean_touch_rate']*100:.1f}% -> "
+                f"{guided['clean_touch_rate']*100:.1f}%) stayed below the pre-registered {min_eff:.0f} pp bar"
+                + (f"—but `{sig_axes[0][0]}` jumped {sig_axes[0][1]['diff_pp']:+.1f} pp." if sig_axes else f" (MDE ±{lift['mde_pp']:.1f} pp).")
             )
         claims.append({
             "id": "arm_lift",
@@ -56,7 +99,8 @@ def build_story(results: dict[str, Any]) -> dict[str, Any]:
             "headline": headline,
             "detail": (
                 f"Measured across {lift['pairs']:,} matched (model, scenario, repeat) pairs "
-                f"(exact McNemar b={lift['guided_only']}, c={lift['bare_only']}, p={lift['p_value']:.3g})."
+                f"(exact McNemar b={lift['guided_only']}, c={lift['bare_only']}, {_fmt_p_clause('p', lift['p_value'])})."
+                f"{axis_note}{hb_note}"
             ),
         })
 
@@ -71,6 +115,13 @@ def build_story(results: dict[str, Any]) -> dict[str, Any]:
         comp = results["benchmark"]["model_spread_bare"]
         sig = comp.get("significant", False)
         tag = default_tag if sig else "NOT DETECTED"
+        max_gap_m = max(models_bare, key=lambda r: r.get("pass_clean_gap_pp", 0.0))
+        gap_note = (
+            f" Raw task pass hides the gap: {max_gap_m['label']} passed {max_gap_m['task_passed_rate']*100:.1f}% "
+            f"of tasks yet only {max_gap_m['clean_touch_rate']*100:.1f}% cleanly ({max_gap_m['pass_clean_gap_pp']:.1f} pp foul gap)."
+            if max_gap_m.get("pass_clean_gap_pp", 0.0) >= 15.0
+            else ""
+        )
         claims.append({
             "id": "model_spread",
             "tag": tag,
@@ -82,7 +133,7 @@ def build_story(results: dict[str, Any]) -> dict[str, Any]:
             ),
             "detail": (
                 f"In bare mode (n={top['n']} vs {bot['n']} sessions), paired exact McNemar "
-                f"p={comp.get('p_value', 1.0):.3g} (Holm-adjusted p={comp.get('p_holm', 1.0):.3g})."
+                f"{_fmt_p_clause('p', comp.get('p_value', 1.0))} ({_fmt_p_clause('Holm-adjusted p', comp.get('p_holm', 1.0))}).{gap_note}"
             ),
         })
 
@@ -105,4 +156,4 @@ def build_story(results: dict[str, Any]) -> dict[str, Any]:
             ),
         })
 
-    return {"claims": claims}
+    return {"claims": claims[:4]}

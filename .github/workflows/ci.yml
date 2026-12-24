@@ -18,5 +18,9 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Validate configs and protocol
         run: PYTHONPATH=src python3 -m agent_tool_sense validate --release 2026-12
+      - name: Verify confirmatory protocol lock
+        run: PYTHONPATH=src python3 -m agent_tool_sense verify-lock 2026-12
+      - name: Verify derived release has zero drift
+        run: PYTHONPATH=src python3 -m agent_tool_sense release 2026-12 --check
       - name: Run offline test suite
         run: PYTHONPATH=src python3 -m unittest discover -s tests -v

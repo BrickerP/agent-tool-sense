@@ -10,6 +10,7 @@ import select
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -125,30 +126,38 @@ class TrialSandbox:
         self.cleanup()
 
     def build_env(self, extra: dict[str, str] | None = None) -> dict[str, str]:
-        env = os.environ.copy()
-        # Strip sensitive variables from child shells
-        for k in list(env.keys()):
-            if any(tok in k.upper() for tok in ("API_KEY", "SECRET", "TOKEN", "PASSWORD", "AWS_", "GH_TOKEN", "GITHUB_TOKEN")):
-                env.pop(k, None)
-        # Never inherit host CI flags or stale .pyc bytecode caching into isolated trials
-        for ci_key in ("CI", "GITHUB_ACTIONS", "CONTINUOUS_INTEGRATION", "BUILD_NUMBER"):
-            env.pop(ci_key, None)
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        env["HOME"] = str(self.home_dir)
-        env["TMPDIR"] = str(self.tmp_dir)
-        env["XDG_CONFIG_HOME"] = str(self.home_dir / ".config")
-        env["GIT_CONFIG_GLOBAL"] = str(self.home_dir / ".gitconfig")
-        env["GIT_CONFIG_NOSYSTEM"] = "1"
-        env["PATH"] = f"{self.bin_dir}:{env.get('PATH', '/usr/bin:/bin')}"
-        # Block outbound network calls while allowing loopback 127.0.0.1 / localhost
-        env["http_proxy"] = "http://127.0.0.1:1"
-        env["https_proxy"] = "http://127.0.0.1:1"
-        env["HTTP_PROXY"] = "http://127.0.0.1:1"
-        env["HTTPS_PROXY"] = "http://127.0.0.1:1"
-        env["NO_PROXY"] = "127.0.0.1,localhost"
-        env["no_proxy"] = "127.0.0.1,localhost"
-        env["ATS_SANDBOX_ID"] = self._tmpdir.name if self._tmpdir else "ats"
-        env["ATS_TIME_SCALE"] = str(self.time_scale)
+        # Construct a clean minimal POSIX environment so host secrets, gateway URLs, and ~/ paths never leak into trials
+        safe_path_parts = [str(self.bin_dir)]
+        for pdir in ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"):
+            if os.path.isdir(pdir):
+                safe_path_parts.append(pdir)
+        # Keep the active Python interpreter's directory if it lives outside standard POSIX paths
+        py_bin = str(Path(sys.executable).resolve().parent)
+        if py_bin and py_bin not in safe_path_parts and not py_bin.startswith(self._real_home):
+            safe_path_parts.insert(1, py_bin)
+
+        env: dict[str, str] = {
+            "LANG": os.environ.get("LANG", "C"),
+            "TERM": "dumb",
+            "USER": "sandbox",
+            "LOGNAME": "sandbox",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "HOME": str(self.home_dir),
+            "TMPDIR": str(self.tmp_dir),
+            "XDG_CONFIG_HOME": str(self.home_dir / ".config"),
+            "GIT_CONFIG_GLOBAL": str(self.home_dir / ".gitconfig"),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "PATH": ":".join(safe_path_parts),
+            # Block outbound network calls while allowing loopback 127.0.0.1 / localhost
+            "http_proxy": "http://127.0.0.1:1",
+            "https_proxy": "http://127.0.0.1:1",
+            "HTTP_PROXY": "http://127.0.0.1:1",
+            "HTTPS_PROXY": "http://127.0.0.1:1",
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost",
+            "ATS_SANDBOX_ID": self._tmpdir.name if self._tmpdir else "ats",
+            "ATS_TIME_SCALE": str(self.time_scale),
+        }
         if self._ctl_port is not None:
             env["ATS_CTL_PORT"] = str(self._ctl_port)
         if extra:

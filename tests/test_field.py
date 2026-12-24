@@ -34,7 +34,7 @@ class FieldTelemetryTests(unittest.TestCase):
     def test_privacy_audit_rejects_pii_and_accepts_clean(self) -> None:
         assert_privacy_clean({"command": "sleep", "calls": 10, "hours": 1.2})
         for bad in (
-            {"x": "/Users/yupeng/code"},
+            {"x": "/Users/alice/code"},
             {"x": "ses_abc123"},
             {"x": "https://example.com"},
             {"x": "yplmicro@gmail.com"},

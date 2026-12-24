@@ -56,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     p_oc = sub.add_parser("opencode-probe", help="Run real headless OpenCode CLI cross-check")
     p_oc.add_argument("experiment_id", nargs="?", default="2026-12-opencode")
     p_oc.add_argument("--max-trials", type=int, default=None)
+    p_oc.add_argument("--workers", type=int, default=3)
 
     p_rel = sub.add_parser("release", help="Generate derived release artifacts")
     p_rel.add_argument("release_id")
@@ -126,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "opencode-probe":
-        out = run_opencode_probe(root, args.experiment_id, max_trials=args.max_trials)
+        out = run_opencode_probe(root, args.experiment_id, max_trials=args.max_trials, max_workers=args.workers)
         print(json.dumps(out, indent=2))
         return 0
 
