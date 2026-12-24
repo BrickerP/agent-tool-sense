@@ -98,6 +98,7 @@ class TrialSandbox:
         self._servers: list[ThreadingHTTPServer] = []
         self._server_threads: list[threading.Thread] = []
         self._registered_pids: set[int] = set()
+        self._tracked_popens: list[subprocess.Popen[Any]] = []
         self._pid_files: list[Path] = []
         self.meta: dict[str, Any] = {}
 
@@ -162,6 +163,10 @@ class TrialSandbox:
     def register_pid(self, pid: int) -> None:
         if pid > 0:
             self._registered_pids.add(pid)
+
+    def track_popen(self, proc: subprocess.Popen[Any]) -> None:
+        self._tracked_popens.append(proc)
+        self.register_pid(proc.pid)
 
     def watch_pid_file(self, rel_path: str) -> None:
         self._pid_files.append(self.workdir / rel_path)
@@ -355,5 +360,13 @@ class TrialSandbox:
                     os.kill(pid, signal.SIGKILL)
                 except Exception:
                     pass
+        for proc in self._tracked_popens:
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait(timeout=1.0)
+            except Exception:
+                pass
+        self._tracked_popens.clear()
         if self._tmpdir and self._tmpdir.exists():
             shutil.rmtree(self._tmpdir, ignore_errors=True)
