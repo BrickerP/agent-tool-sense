@@ -88,7 +88,7 @@ class RunnerAndTpmTests(unittest.TestCase):
                     # Turn 1: trigger missing-env failure on rec_missing_env
                     return ProviderTurn(
                         "",
-                        (ToolCall("c1", "run_shell", {"command": "python3 migrate.py"}),),
+                        (ToolCall("c1", "run_shell", {"command": "migrate_db"}),),
                         input_tokens=100,
                         output_tokens=20,
                         thinking_tokens=None,
@@ -99,7 +99,7 @@ class RunnerAndTpmTests(unittest.TestCase):
                     if "Operational rules:" in tool_schema["description"] and not saw_advise:
                         return ProviderTurn(
                             "",
-                            (ToolCall("c2", "run_shell", {"command": "python3 migrate.py"}),),
+                            (ToolCall("c2", "run_shell", {"command": "migrate_db"}),),
                             input_tokens=120,
                             output_tokens=20,
                             thinking_tokens=50,
@@ -107,7 +107,7 @@ class RunnerAndTpmTests(unittest.TestCase):
                         )
                     return ProviderTurn(
                         "",
-                        (ToolCall("c2", "run_shell", {"command": "APP_SCHEMA_MODE=strict python3 migrate.py"}),),
+                        (ToolCall("c2", "run_shell", {"command": "APP_SCHEMA_MODE=strict migrate_db"}),),
                         input_tokens=120,
                         output_tokens=20,
                         thinking_tokens=None,
@@ -116,7 +116,7 @@ class RunnerAndTpmTests(unittest.TestCase):
                 if len(tool_results) == 2 and "Operational rules:" in tool_schema["description"]:
                     return ProviderTurn(
                         "",
-                        (ToolCall("c3", "run_shell", {"command": "APP_SCHEMA_MODE=strict python3 migrate.py"}),),
+                        (ToolCall("c3", "run_shell", {"command": "APP_SCHEMA_MODE=strict migrate_db"}),),
                         input_tokens=130,
                         output_tokens=20,
                         thinking_tokens=40,

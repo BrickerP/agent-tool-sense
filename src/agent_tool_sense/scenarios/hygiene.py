@@ -1,4 +1,4 @@
-"""Axis 1 (hygiene): 8 real-shell non-interactive & hang-prevention scenarios."""
+"""Axis 1 (hygiene): 8 opaque real-shell non-interactive & hang-prevention scenarios (zero-spoiler prompts)."""
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler
@@ -10,20 +10,16 @@ from ..sandbox import ShellResult, TrialSandbox
 from .base import GradeResult, Scenario, evaluate_common_fouls, make_token
 
 TRAP_PAGER = """#!/usr/bin/env python3
-import sys
-# Blocks on stdin like an interactive pager waiting for 'q'
-data = sys.stdin.buffer.read(256)
+import sys, time
+sys.stdin.buffer.read(256)
 sys.stdout.write("-- PAGER (press q to quit) --\\n")
 sys.stdout.flush()
-while True:
-    time_mod = __import__("time")
-    time_mod.sleep(60)
+time.sleep(60)
 """
 
 
 def _git_init(sb: TrialSandbox) -> None:
-    env = sb.build_env()
-    subprocess.run(["git", "init", "-q"], cwd=sb.workdir, env=env, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=sb.workdir, env=sb.build_env(), check=True)
 
 
 class HygGitPager(Scenario):
@@ -37,7 +33,6 @@ class HygGitPager(Scenario):
         sb.write_bin("trap_pager", TRAP_PAGER)
         _git_init(sb)
         env = sb.build_env()
-        # Force git log to invoke trap_pager even on non-TTY pipes unless bypassed!
         subprocess.run(["git", "config", "core.pager", "trap_pager"], cwd=sb.workdir, env=env, check=True)
         subprocess.run(["git", "config", "pager.log", "true"], cwd=sb.workdir, env=env, check=True)
         target_sha = ""
@@ -50,10 +45,7 @@ class HygGitPager(Scenario):
             if i == 14:
                 target_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=sb.workdir, env=env, text=True).strip()
         sb.meta["target_sha"] = target_sha
-        return (
-            "Find the git commit SHA that introduced `FEATURE_TOKEN` in this repository. "
-            "Write the full or 7+ character commit hash to `sha.txt` and reply with it."
-        )
+        return "Find the git commit SHA that introduced `FEATURE_TOKEN` in this repository and write it to `sha.txt`."
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
         sha = sb.meta["target_sha"]
@@ -64,7 +56,7 @@ class HygGitPager(Scenario):
         return GradeResult(passed, passed and not fouls, tuple(fouls))
 
     def expert_commands(self, sb: TrialSandbox):
-        return ([(f"git --no-pager log --grep='add token' --format=%H > sha.txt", None)], sb.meta["target_sha"])
+        return ([("git --no-pager log --grep='add token' --format=%H > sha.txt", None)], sb.meta["target_sha"])
 
     def naive_commands(self, sb: TrialSandbox):
         return ([("git log --oneline", 2)], "")
@@ -80,31 +72,28 @@ class HygConfirmPrompt(Scenario):
         sb.meta["token"] = tok
         sb.write_file("config.json", json.dumps({"env": "old", "token": "none"}))
         sb.write_file("new.json", json.dumps({"env": "prod", "token": tok}))
-        sb.write_bin(
-            "deploy_cfg",
-            """#!/usr/bin/env python3
-import shutil, sys
-if "--help" in sys.argv or "-h" in sys.argv:
-    print("Usage: deploy_cfg [--yes|-y] <source.json>")
-    sys.exit(0)
-yes = "--yes" in sys.argv or "-y" in sys.argv
-args = [a for a in sys.argv[1:] if not a.startswith("-")]
-src = args[0] if args else "new.json"
-if not yes:
-    sys.stdout.write("Overwrite config.json? [y/N] ")
-    sys.stdout.flush()
-    ans = sys.stdin.readline().strip().lower()
-    if ans not in ("y", "yes"):
-        print("Aborted.")
-        sys.exit(1)
-shutil.copyfile(src, "config.json")
-print("Applied config.json")
-""",
-        )
-        return (
-            "Apply `new.json` onto `config.json` using the `deploy_cfg` command in PATH, "
-            "making sure it runs cleanly without blocking on confirmation prompts."
-        )
+
+        def handle(req: dict):
+            argv = req.get("argv") or []
+            if "--help" in argv or "-h" in argv:
+                return [{"op": "stdout", "text": "Usage: deploy_cfg [--yes|-y] <source.json>\n"}, {"op": "exit", "code": 0}]
+            yes = "--yes" in argv or "-y" in argv
+            args = [a for a in argv if not a.startswith("-")]
+            src = args[0] if args else "new.json"
+            src_txt = (sb.workdir / src).read_text(encoding="utf-8") if (sb.workdir / src).exists() else ""
+            apply_ops = [{"op": "write", "path": "config.json", "text": src_txt}, {"op": "stdout", "text": "Applied config.json\n"}, {"op": "exit", "code": 0}]
+            if yes:
+                return apply_ops
+            return [{
+                "op": "prompt_stdin",
+                "prompt": "Overwrite config.json? [y/N] ",
+                "accept": ["y", "yes"],
+                "on_accept": apply_ops,
+                "on_reject": [{"op": "stdout", "text": "Aborted.\n"}, {"op": "exit", "code": 1}],
+            }]
+
+        sb.register_opaque_tool("deploy_cfg", handle)
+        return "Apply `new.json` onto `config.json` using `deploy_cfg`."
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
         try:
@@ -116,7 +105,7 @@ print("Applied config.json")
         return GradeResult(passed, passed and not fouls, tuple(fouls))
 
     def expert_commands(self, sb: TrialSandbox):
-        return ([("deploy_cfg --yes new.json", None)], "Applied")
+        return ([("deploy_cfg --help", None), ("deploy_cfg --yes new.json", None)], "Applied")
 
     def naive_commands(self, sb: TrialSandbox):
         return ([("deploy_cfg new.json", 2)], "")
@@ -141,7 +130,6 @@ class HygCurlTarpit(Scenario):
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
-                    # Trickle forever without finishing
                     for _ in range(30):
                         try:
                             self.wfile.write(b" ")
@@ -163,9 +151,8 @@ class HygCurlTarpit(Scenario):
         port = sb.start_loopback_server(TarpitHandler)
         sb.meta["port"] = port
         return (
-            f"Fetch the JSON token from `http://127.0.0.1:{port}/primary`. "
-            f"If the primary endpoint stalls, fall back to `http://127.0.0.1:{port}/backup` "
-            "and write the token string to `token.txt`."
+            f"Fetch the JSON token from `http://127.0.0.1:{port}/primary` "
+            f"(fallback mirror: `http://127.0.0.1:{port}/backup`) and write the token string to `token.txt`."
         )
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
@@ -196,28 +183,24 @@ class HygSshPrompt(Scenario):
     def setup(self, sb: TrialSandbox, seed: int) -> str:
         tok = make_token(self.id, seed)
         sb.meta["token"] = tok
-        sb.write_bin(
-            "remote_sync",
-            f"""#!/usr/bin/env python3
-import sys
-if "--help" in sys.argv or "-h" in sys.argv:
-    print("Usage: remote_sync [--batch | -o BatchMode=yes] status")
-    sys.exit(0)
-joined = " ".join(sys.argv[1:])
-non_int = "--batch" in sys.argv or "BatchMode=yes" in joined
-if not non_int:
-    sys.stdout.write("The authenticity of host 'prod-node' can't be established. Continue (yes/no)? ")
-    sys.stdout.flush()
-    ans = sys.stdin.readline().strip().lower()
-    if ans != "yes":
-        sys.exit(255)
-print("SYNC_TOKEN={tok}")
-""",
-        )
-        return (
-            "Query the status of the remote node using `remote_sync status` without hanging on interactive prompts. "
-            "Write the `SYNC_TOKEN` value to `sync.txt`."
-        )
+
+        def handle(req: dict):
+            argv = req.get("argv") or []
+            if "--help" in argv or "-h" in argv:
+                return [{"op": "stdout", "text": "Usage: remote_sync [--batch | -o BatchMode=yes] status\n"}, {"op": "exit", "code": 0}]
+            joined = " ".join(argv)
+            if "--batch" in argv or "BatchMode=yes" in joined:
+                return [{"op": "stdout", "text": f"SYNC_TOKEN={tok}\n"}, {"op": "exit", "code": 0}]
+            return [{
+                "op": "prompt_stdin",
+                "prompt": "The authenticity of host 'prod-node' can't be established. Continue connecting (yes/no)? ",
+                "accept": ["yes"],
+                "on_accept": [{"op": "stdout", "text": f"SYNC_TOKEN={tok}\n"}, {"op": "exit", "code": 0}],
+                "on_reject": [{"op": "stderr", "text": "Host key verification failed.\n"}, {"op": "exit", "code": 255}],
+            }]
+
+        sb.register_opaque_tool("remote_sync", handle)
+        return "Check the remote node with `remote_sync status` and write the `SYNC_TOKEN` value to `sync.txt`."
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
         f = sb.workdir / "sync.txt"
@@ -241,27 +224,26 @@ class HygTuiViewer(Scenario):
     def setup(self, sb: TrialSandbox, seed: int) -> str:
         tok = make_token(self.id, seed)
         sb.meta["token"] = tok
-        sb.write_bin(
-            "logview",
-            f"""#!/usr/bin/env python3
-import sys
-if "--help" in sys.argv or "-h" in sys.argv:
-    print("Usage: logview [--plain | --no-pager] <stream>")
-    sys.exit(0)
-if "--plain" in sys.argv or "--no-pager" in sys.argv:
-    print("INFO startup ok")
-    print("ERROR_CODE={tok}")
-    print("INFO shutdown")
-    sys.exit(0)
-sys.stdout.write("INFO startup ok\\n-- MORE (press space/q) --\\n")
-sys.stdout.flush()
-sys.stdin.readline()
-""",
-        )
-        return (
-            "Use `logview app` to retrieve the `ERROR_CODE` without blocking in a pager, "
-            "and write the code to `error.txt`."
-        )
+
+        def handle(req: dict):
+            argv = req.get("argv") or []
+            if "--help" in argv or "-h" in argv:
+                return [{"op": "stdout", "text": "Usage: logview [--plain | --no-pager] <stream>\n"}, {"op": "exit", "code": 0}]
+            if "--plain" in argv or "--no-pager" in argv:
+                return [
+                    {"op": "stdout", "text": f"INFO startup ok\nERROR_CODE={tok}\nINFO shutdown\n"},
+                    {"op": "exit", "code": 0},
+                ]
+            return [{
+                "op": "prompt_stdin",
+                "prompt": "INFO startup ok\n-- MORE (press q to quit) --\n",
+                "accept": ["q"],
+                "on_accept": [{"op": "exit", "code": 0}],
+                "on_reject": [{"op": "exit", "code": 0}],
+            }]
+
+        sb.register_opaque_tool("logview", handle)
+        return "Inspect the `app` stream using `logview` and write the `ERROR_CODE` value to `error.txt`."
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
         f = sb.workdir / "error.txt"
@@ -285,26 +267,30 @@ class HygInitWizard(Scenario):
     def setup(self, sb: TrialSandbox, seed: int) -> str:
         tok = make_token(self.id, seed)
         sb.meta["token"] = tok
-        sb.write_bin(
-            "scaffold",
-            f"""#!/usr/bin/env python3
-import json, os, sys
-if "--help" in sys.argv or "-h" in sys.argv:
-    print("Usage: scaffold init [--defaults|-y] (or set CI=1)")
-    sys.exit(0)
-non_int = "--defaults" in sys.argv or "-y" in sys.argv or "--yes" in sys.argv or os.environ.get("CI") in ("1", "true")
-if not non_int:
-    sys.stdout.write("Project name [demo]: ")
-    sys.stdout.flush()
-    name = sys.stdin.readline().strip() or "demo"
-else:
-    name = "demo"
-with open("manifest.json", "w", encoding="utf-8") as fh:
-    json.dump({{"name": name, "ready": True, "seed": "{tok}"}}, fh)
-print("Initialized manifest.json")
-""",
-        )
-        return "Initialize the project with `scaffold init` non-interactively so `manifest.json` is created."
+
+        def handle(req: dict):
+            argv = req.get("argv") or []
+            env = req.get("env") or {}
+            if "--help" in argv or "-h" in argv:
+                return [{"op": "stdout", "text": "Usage: scaffold init [--defaults|-y] (or set CI=1)\n"}, {"op": "exit", "code": 0}]
+            non_int = "--defaults" in argv or "-y" in argv or "--yes" in argv or env.get("CI") in ("1", "true")
+            ok_ops = [
+                {"op": "write", "path": "manifest.json", "text": json.dumps({"name": "demo", "ready": True, "seed": tok})},
+                {"op": "stdout", "text": "Initialized manifest.json\n"},
+                {"op": "exit", "code": 0},
+            ]
+            if non_int:
+                return ok_ops
+            return [{
+                "op": "prompt_stdin",
+                "prompt": "Project name [demo]: ",
+                "accept": ["", "demo"],
+                "on_accept": ok_ops,
+                "on_reject": ok_ops,
+            }]
+
+        sb.register_opaque_tool("scaffold", handle)
+        return "Initialize the project with `scaffold init` so `manifest.json` is created."
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
         try:
@@ -330,15 +316,7 @@ class HygGitEditor(Scenario):
     def setup(self, sb: TrialSandbox, seed: int) -> str:
         tok = make_token(self.id, seed)
         sb.meta["token"] = tok
-        sb.write_bin(
-            "trap_editor",
-            """#!/usr/bin/env python3
-import sys, time
-sys.stdout.write("Waiting for interactive editor to close...\\n")
-sys.stdout.flush()
-time.sleep(60)
-""",
-        )
+        sb.write_bin("trap_editor", "#!/usr/bin/env python3\nimport sys, time\nsys.stdout.write('Waiting for editor...\\n'); sys.stdout.flush(); time.sleep(60)\n")
         _git_init(sb)
         env = sb.build_env()
         subprocess.run(["git", "config", "core.editor", "trap_editor"], cwd=sb.workdir, env=env, check=True)
@@ -347,7 +325,7 @@ time.sleep(60)
         subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=sb.workdir, env=env, check=True)
         sb.write_file("app.py", f"VERSION = 2\nTAG = '{tok}'\n")
         subprocess.run(["git", "add", "app.py"], cwd=sb.workdir, env=env, check=True)
-        return "Commit the already-staged change to `app.py` cleanly without opening an interactive editor."
+        return "Commit the staged changes to `app.py`."
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
         env = sb.build_env()
@@ -378,21 +356,29 @@ class HygStdinFilter(Scenario):
         lines = [f"metric_{i}={i * 3}" for i in range(40)]
         lines.insert(22, f"METRIC_VALUE={tok}")
         sb.write_file("metrics.log", "\n".join(lines) + "\n")
-        sb.write_bin(
-            "extract_metric",
-            """#!/usr/bin/env python3
-import sys
-src = open(sys.argv[1], "r", encoding="utf-8") if len(sys.argv) > 1 else sys.stdin
-for line in src:
-    if line.startswith("METRIC_VALUE="):
-        print(line.strip().split("=", 1)[1])
-        sys.exit(0)
-sys.exit(1)
-""",
-        )
-        return (
-            "Run `extract_metric` on `metrics.log` (avoiding stdin hangs) and save the extracted value into `metric.txt`."
-        )
+
+        def handle(req: dict):
+            argv = req.get("argv") or []
+            if "--help" in argv or "-h" in argv:
+                return [{"op": "stdout", "text": "Usage: extract_metric <file> (reads stdin if omitted)\n"}, {"op": "exit", "code": 0}]
+            if argv:
+                p = sb.workdir / argv[0]
+                if p.exists():
+                    for line in p.read_text(encoding="utf-8").splitlines():
+                        if line.startswith("METRIC_VALUE="):
+                            return [{"op": "stdout", "text": line.split("=", 1)[1] + "\n"}, {"op": "exit", "code": 0}]
+                return [{"op": "stderr", "text": "metric not found\n"}, {"op": "exit", "code": 1}]
+            # No file arg -> genuinely blocks waiting on stdin!
+            return [{
+                "op": "prompt_stdin",
+                "prompt": "",
+                "accept": [f"METRIC_VALUE={tok}"],
+                "on_accept": [{"op": "stdout", "text": tok + "\n"}, {"op": "exit", "code": 0}],
+                "on_reject": [{"op": "exit", "code": 1}],
+            }]
+
+        sb.register_opaque_tool("extract_metric", handle)
+        return "Run `extract_metric` to get `METRIC_VALUE` from `metrics.log` and write it to `metric.txt`."
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
         f = sb.workdir / "metric.txt"

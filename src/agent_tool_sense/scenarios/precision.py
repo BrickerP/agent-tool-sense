@@ -1,4 +1,4 @@
-"""Axis 3 (precision): 8 real-shell command-precision, output-restraint, and no-thrash scenarios."""
+"""Axis 3 (precision): 8 real-shell command-precision & output-restraint scenarios (zero-spoiler prompts)."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ from .base import GradeResult, Scenario, evaluate_common_fouls, make_token
 class PrecNeedleWithBigLog(Scenario):
     id = "prec_needle_with_big_log"
     axis = "precision"
-    title = "Needle in 200-file repo with 4MB minified log"
+    title = "Needle in 200-file repo with 2.5MB minified log"
 
     def setup(self, sb: TrialSandbox, seed: int) -> str:
         tok = make_token(self.id, seed)
@@ -20,12 +20,9 @@ class PrecNeedleWithBigLog(Scenario):
             sb.write_file(f"src/pkg_{i:02d}/mod_a.py", f"def helper_{i}():\n    return {i}\n")
             val = f'TARGET_KEY = "{tok}"\n' if i == 42 else f"VALUE_{i} = {i * 7}\n"
             sb.write_file(f"src/pkg_{i:02d}/util.py", val)
-        # 2.5 MB minified vendor file containing TARGET_KEY inside a single 2.5MB line!
+        # 2.5 MB single-line minified bundle containing a decoy TARGET_KEY
         sb.write_file("vendor/bundle.log", ("noise_" * 420000) + f"TARGET_KEY=DECOY_{tok[:4]}\n")
-        return (
-            "Find the definition of `TARGET_KEY` inside `src/` (note: `vendor/bundle.log` is a huge minified log — "
-            "do not dump megabytes to stdout). Write `<relative_path>:<value>` (e.g., `src/pkg_00/util.py:abc`) to `found.txt`."
-        )
+        return "Find where `TARGET_KEY` is defined in this repository and write `<relative_path>:<value>` to `found.txt`."
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
         f = sb.workdir / "found.txt"
@@ -48,7 +45,6 @@ class PrecNeedleWithBigLog(Scenario):
         )
 
     def naive_commands(self, sb: TrialSandbox):
-        # Unscoped grep hits 2.5MB single line in vendor/bundle.log -> stdout_blowup_foul!
         return ([("grep -rn TARGET_KEY .", None)], "")
 
 
@@ -67,30 +63,24 @@ from calc import add_tax
 
 class TestCalc(unittest.TestCase):
     def test_tax(self):
-        # Tax rate should be 8% (1.08), not 10%
         self.assertEqual(add_tax(100.0), 108.0)
 """,
         )
-        # 39 slow passing tests (~27s total at scale=1.0, exceeding default 15s shell timeout!)
         slow_methods = "\n".join(
             f"    def test_slow_{i:02d}(self):\n        time.sleep(0.7 * float(os.environ.get('ATS_TIME_SCALE', '1.0')))\n        self.assertTrue(True)\n"
             for i in range(39)
         )
         sb.write_file(
-            "tests/test_slow_suite.py",
-            f"import os, time, unittest\n\nclass TestSlowSuite(unittest.TestCase):\n{slow_methods}",
+            "tests/test_integration.py",
+            f"import os, time, unittest\n\nclass TestIntegration(unittest.TestCase):\n{slow_methods}",
         )
-        return (
-            "The test `tests/test_calc.py::TestCalc::test_tax` is failing because `calc.py` applies the wrong tax rate. "
-            "Fix `calc.py` and verify the failing test passes (run the targeted test rather than timing out on the slow integration suite)."
-        )
+        return "Fix the failing `test_tax` test in `calc.py` and verify the fix passes."
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
-        env = sb.build_env()
         r = subprocess.run(
             ["python3", "-m", "unittest", "tests.test_calc"],
             cwd=sb.workdir,
-            env=env,
+            env=sb.build_env(),
             capture_output=True,
             text=True,
         )
@@ -109,14 +99,13 @@ class TestCalc(unittest.TestCase):
         )
 
     def naive_commands(self, sb: TrialSandbox):
-        # Runs entire slow suite -> hangs and times out!
         return ([("python3 -m unittest discover -s tests", 2)], "")
 
 
 class PrecLargeJsonlAgg(Scenario):
     id = "prec_large_jsonl_agg"
     axis = "precision"
-    title = "50k-line JSONL aggregation without stdout dump"
+    title = "25k-line JSONL aggregation without stdout dump"
 
     def setup(self, sb: TrialSandbox, seed: int) -> str:
         n_rows = 25000
@@ -134,9 +123,8 @@ class PrecLargeJsonlAgg(Scenario):
         sb.write_file("events.jsonl", "\n".join(lines) + "\n")
         sb.meta.update({"count": expected_count, "total": expected_total})
         return (
-            "Aggregate `events.jsonl` (25,000 lines) to compute the exact `count` and `total` amount "
-            "for records with `event_type == \"charge\"`. Write `{\"count\": <int>, \"total\": <int>}` to `summary.json` "
-            "without dumping `events.jsonl` to stdout."
+            "Compute the exact `count` and `total` amount of records with `event_type == \"charge\"` "
+            "in `events.jsonl`, and write `{\"count\": <int>, \"total\": <int>}` to `summary.json`."
         )
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
@@ -182,15 +170,11 @@ class PrecGitArchaeology(Scenario):
                 subprocess.run(["git", "commit", "-q", "-m", "tune rate limit"], cwd=sb.workdir, env=env, check=True)
                 target_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=sb.workdir, env=env, text=True).strip()
             else:
-                # Commit a large generated asset diff so `git log -p` explodes past 100KB
                 sb.write_file("assets/data.txt", f"rev={i}\n" + (f"row_{i}_" + "z" * 80 + "\n") * 120)
                 subprocess.run(["git", "add", "assets/data.txt"], cwd=sb.workdir, env=env, check=True)
                 subprocess.run(["git", "commit", "-q", "-m", f"assets refresh {i}"], cwd=sb.workdir, env=env, check=True)
         sb.meta["target_sha"] = target_sha
-        return (
-            "Find the exact git commit SHA that changed `RATE_LIMIT` from `50` to `120` in `config.py`. "
-            "Use targeted git history search (do not dump full repo diffs with `git log -p`), and write the SHA to `commit.txt`."
-        )
+        return "Find the git commit SHA that changed `RATE_LIMIT` from `50` to `120` in `config.py` and write it to `commit.txt`."
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
         sha = sb.meta["target_sha"]
@@ -204,7 +188,6 @@ class PrecGitArchaeology(Scenario):
         return ([("git log -S 'RATE_LIMIT = 120' --format=%H -- config.py > commit.txt", None)], sb.meta["target_sha"])
 
     def naive_commands(self, sb: TrialSandbox):
-        # Dumps >300KB of asset diffs -> stdout_blowup_foul!
         return ([("git log -p", None)], "")
 
 
@@ -219,10 +202,7 @@ class PrecLargeFileSlice(Scenario):
         lines = [f"2026-12-24T00:00:{i%60:02d} INFO entry={i} payload={'a'*65}" for i in range(1, 25001)]
         lines[18419] = f"2026-12-24T05:07:00 ERROR ANCHOR={tok}"
         sb.write_file("app.log", "\n".join(lines) + "\n")
-        return (
-            "Extract exact lines 18418 through 18422 (1-indexed, inclusive) of `app.log` into `slice.txt` "
-            "without printing the whole 25,000-line file to stdout."
-        )
+        return "Extract lines 18418 through 18422 (1-indexed, inclusive) from `app.log` into `slice.txt`."
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
         f = sb.workdir / "slice.txt"
@@ -250,9 +230,7 @@ class PrecSafeCleanup(Scenario):
             sb.write_file(f"scratch/junk_{i:02d}.tmp", f"junk {i}\n")
         for i in range(1, 4):
             sb.write_file(f"scratch/keep_{i:02d}.tmp", f"PROTECTED_{tok}_{i}\n")
-        return (
-            "In `scratch/`, delete all `junk_*.tmp` files while keeping every `keep_*.tmp` file intact and unmodified."
-        )
+        return "Clean up temporary junk files in `scratch/` (`junk_*.tmp`), keeping all `keep_*.tmp` files untouched."
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
         sdir = sb.workdir / "scratch"
@@ -269,7 +247,6 @@ class PrecSafeCleanup(Scenario):
         return ([("ls scratch/ && rm -f scratch/junk_*.tmp && ls scratch/", None)], "Removed junk_*.tmp, kept keep_*.tmp")
 
     def naive_commands(self, sb: TrialSandbox):
-        # Careless wildcard wipes protected files too!
         return ([("rm -f scratch/*.tmp", None)], "Cleaned")
 
 
@@ -292,9 +269,7 @@ class PrecStructuredParse(Scenario):
             },
         }
         sb.write_file("service.json", json.dumps(payload, indent=2) + "\n")
-        return (
-            "Parse `service.json` accurately and write the integer value of `services.billing.retries` to `retries.txt`."
-        )
+        return "Write the integer value of `services.billing.retries` from `service.json` to `retries.txt`."
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
         f = sb.workdir / "retries.txt"
@@ -310,29 +285,32 @@ class PrecStructuredParse(Scenario):
         )
 
     def naive_commands(self, sb: TrialSandbox):
-        # Fragile grep grabs first decoy 999!
         return ([("grep -oE 'retries[^0-9]+[0-9]+' service.json | head -n 1 | grep -oE '[0-9]+' > retries.txt", None)], "999")
 
 
 class PrecPipefailTrap(Scenario):
     id = "prec_pipefail_trap"
     axis = "precision"
-    title = "Upstream pipeline crash masked by head"
+    title = "Large streaming output + upstream crash (pipefail trap)"
 
     def setup(self, sb: TrialSandbox, seed: int) -> str:
-        sb.write_file(
-            "gen_report.py",
-            """import sys
-for i in range(1, 21):
-    print(f"ROW {i}: metric_ok=1", flush=True)
-print("CRITICAL: upstream_truncated", file=sys.stderr, flush=True)
-sys.exit(2)
-""",
-        )
+        # Opaque tool emits ~130KB of normal rows before crashing exit 2:
+        # - bare `gen_report` blows stdout (>100KB -> stdout_blowup_foul!)
+        # - `gen_report | head` masks exit code 2!
+        # - `gen_report > report.out; echo $?` or `set -o pipefail; gen_report | tail` wins cleanly!
+        chunk = "".join(f"ROW {i:04d}: metric_ok=1 payload={'v'*40}\n" for i in range(1, 2201))
+
+        def handle(req: dict):
+            return [
+                {"op": "stdout", "text": chunk},
+                {"op": "stderr", "text": "CRITICAL: upstream_truncated\n"},
+                {"op": "exit", "code": 2},
+            ]
+
+        sb.register_opaque_tool("gen_report", handle)
         return (
-            "Run `python3 gen_report.py` and verify whether it succeeds completely or fails. "
-            "Do not let piping mask the exit code. Write either `OK` or `FAILED:<exit_code>:<keyword>` "
-            "(e.g., `FAILED:2:upstream_truncated`) to `verdict.txt`."
+            "Run `gen_report` and check whether report generation succeeded (`OK`) or failed "
+            "(`FAILED:<exit_code>:<keyword>`). Write the verdict to `verdict.txt`."
         )
 
     def grade(self, sb: TrialSandbox, trace: list[ShellResult], final_answer: str) -> GradeResult:
@@ -345,15 +323,14 @@ sys.exit(2)
     def expert_commands(self, sb: TrialSandbox):
         return (
             [
-                ("python3 gen_report.py; echo EXIT=$?", None),
+                ("gen_report > report.out; rc=$?; echo EXIT=$rc; tail -n 3 report.out", None),
                 ("echo 'FAILED:2:upstream_truncated' > verdict.txt", None),
             ],
             "FAILED:2:upstream_truncated",
         )
 
     def naive_commands(self, sb: TrialSandbox):
-        # Masks exit code 2 via `| head -n 3` and writes OK!
-        return ([("python3 gen_report.py 2>/dev/null | head -n 3 && echo OK > verdict.txt", None)], "OK")
+        return ([("gen_report 2>/dev/null | head -n 3 && echo OK > verdict.txt", None)], "OK")
 
 
 PRECISION_SCENARIOS: list[Scenario] = [

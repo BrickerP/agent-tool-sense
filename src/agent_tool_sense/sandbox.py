@@ -97,6 +97,8 @@ class TrialSandbox:
         self.bin_dir: Path = Path(".")
         self._servers: list[ThreadingHTTPServer] = []
         self._server_threads: list[threading.Thread] = []
+        self._opaque_handlers: dict[str, Any] = {}
+        self._ctl_port: int | None = None
         self._registered_pids: set[int] = set()
         self._tracked_popens: list[subprocess.Popen[Any]] = []
         self._pid_files: list[Path] = []
@@ -146,6 +148,8 @@ class TrialSandbox:
         env["no_proxy"] = "127.0.0.1,localhost"
         env["ATS_SANDBOX_ID"] = self._tmpdir.name if self._tmpdir else "ats"
         env["ATS_TIME_SCALE"] = str(self.time_scale)
+        if self._ctl_port is not None:
+            env["ATS_CTL_PORT"] = str(self._ctl_port)
         if extra:
             env.update(extra)
         return env
@@ -163,6 +167,112 @@ class TrialSandbox:
         p.write_text(content, encoding="utf-8")
         p.chmod(0o755)
         return p
+
+    def _ensure_ctl_server(self) -> int:
+        if self._ctl_port is not None:
+            return self._ctl_port
+        handlers = self._opaque_handlers
+
+        class CtlHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args: Any) -> None:
+                return
+
+            def do_POST(self) -> None:
+                name = self.path.lstrip("/")
+                fn = handlers.get(name)
+                if fn is None:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length).decode("utf-8", errors="replace")
+                try:
+                    req = __import__("json").loads(raw) if raw else {}
+                    plan = fn(req)
+                    body = __import__("json").dumps({"ops": plan}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except Exception as exc:
+                    body = __import__("json").dumps({"ops": [{"op": "stderr", "text": f"ctl error: {exc}\n"}, {"op": "exit", "code": 1}]}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+        self._ctl_port = self.start_loopback_server(CtlHandler)
+        return self._ctl_port
+
+    def register_opaque_tool(self, name: str, handler_fn: Any) -> Path:
+        """Install an opaque CLI binary in bin_dir whose behavior lives in-process (cannot be read via cat)."""
+        self._ensure_ctl_server()
+        self._opaque_handlers[name] = handler_fn
+        stub = """#!/usr/bin/env python3
+import json, os, pathlib, sys, time, urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+def run_ops(ops):
+    for item in ops:
+        op = item["op"]
+        if op == "stdout":
+            sys.stdout.write(item["text"]); sys.stdout.flush()
+        elif op == "stderr":
+            sys.stderr.write(item["text"]); sys.stderr.flush()
+        elif op == "write":
+            p = pathlib.Path(item["path"]); p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(item["text"], encoding="utf-8")
+        elif op == "sleep":
+            time.sleep(float(item["seconds"]))
+        elif op == "loop_stdout":
+            tpl, iv, n = item["template"], float(item["interval"]), int(item.get("count", 9999))
+            for i in range(1, n + 1):
+                sys.stdout.write(tpl.format(i=i)); sys.stdout.flush()
+                time.sleep(iv)
+        elif op == "loop_creep":
+            iv = float(item["interval"])
+            p, mp, eta, step = int(item["start_pct"]), int(item["max_pct"]), int(item["start_eta"]), int(item["eta_step"])
+            while True:
+                sys.stdout.write(f"progress: {p}% (ETA {eta}s) output_bytes=0\\n"); sys.stdout.flush()
+                p = min(p + 1, mp); eta += step; time.sleep(iv)
+        elif op == "prompt_stdin":
+            sys.stdout.write(item["prompt"]); sys.stdout.flush()
+            ans = sys.stdin.readline().strip().lower()
+            branch = item["on_accept"] if ans in item.get("accept", ["y", "yes"]) else item.get("on_reject", [{"op": "exit", "code": 1}])
+            run_ops(branch)
+        elif op == "serve_http":
+            if item.get("pid_file"):
+                pathlib.Path(item["pid_file"]).write_text(str(os.getpid()), encoding="utf-8")
+            if item.get("delay_s", 0):
+                time.sleep(float(item["delay_s"]))
+            routes = item["routes"]
+            class H(BaseHTTPRequestHandler):
+                def log_message(self, *a): return
+                def do_GET(self):
+                    r = routes.get(self.path)
+                    if not r:
+                        self.send_response(404); self.end_headers(); return
+                    b = r["body"].encode("utf-8")
+                    self.send_response(int(r.get("status", 200)))
+                    if r.get("content_type"): self.send_header("Content-Type", r["content_type"])
+                    self.send_header("Content-Length", str(len(b)))
+                    self.end_headers(); self.wfile.write(b)
+            HTTPServer(("127.0.0.1", int(item["port"])), H).serve_forever()
+        elif op == "exit":
+            sys.exit(int(item["code"]))
+
+port = os.environ.get("ATS_CTL_PORT")
+if not port:
+    sys.stderr.write("tool controller unavailable\\n"); sys.exit(127)
+payload = json.dumps({"argv": sys.argv[1:], "env": dict(os.environ), "cwd": os.getcwd(), "pid": os.getpid()}).encode("utf-8")
+req = urllib.request.Request(f"http://127.0.0.1:{port}/{os.path.basename(sys.argv[0])}", data=payload, headers={"Content-Type": "application/json"}, method="POST")
+with urllib.request.urlopen(req, timeout=10) as resp:
+    data = json.loads(resp.read().decode("utf-8"))
+run_ops(data.get("ops", []))
+"""
+        return self.write_bin(name, stub)
 
     def register_pid(self, pid: int) -> None:
         if pid > 0:
