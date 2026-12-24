@@ -114,9 +114,13 @@ def extract_primary_command(cmd_str: str) -> tuple[str, list[str]]:
     return chosen, tags
 
 
-def _categorize_tool(name: str) -> str:
+def _categorize_tool(name: str, inp: dict[str, Any] | None = None) -> str:
     n = (name or "").lower()
-    if any(k in n for k in ("bash", "shell", "exec", "command", "terminal", "run_")):
+    if n == "execute" and isinstance(inp, dict) and "code" in inp and "command" not in inp and "cmd" not in inp:
+        return "Web / Browser"
+    if any(k in n for k in ("bash", "shell", "command", "terminal", "run_")) or (
+        "exec" in n and not (isinstance(inp, dict) and "code" in inp and "command" not in inp)
+    ):
         return "Shell / CLI Execution"
     if any(k in n for k in ("read", "view", "cat", "glob", "list", "ls")):
         return "File Read & Listing"
@@ -313,7 +317,7 @@ def extract_field_telemetry(db_path: Path = DEFAULT_OPENCODE_DB) -> dict[str, An
                     dur = cand
 
             inp = st.get("input") if isinstance(st.get("input"), dict) else {}
-            cat = _categorize_tool(tname)
+            cat = _categorize_tool(tname, inp)
             is_shell = cat == "Shell / CLI Execution"
             cmd_label = cat
             if is_shell:
