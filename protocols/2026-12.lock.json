@@ -1,0 +1,12 @@
+{
+  "files_sha256": {
+    "experiments/2026-12-l5-paired.toml": "b140be6f9a39ba886915bc71d2811fa615eba01e339d32ee494a365b740c10bc",
+    "prompts/arms.toml": "7903c5d10362858571c8008bf741153b28f78f3a432e808cba6ec18a90b840ea",
+    "releases/2026-12/release.toml": "86337a0ec9f0e9ed399fcb58b622e5bceb35a485dce2d36b3e1b867c6589403f",
+    "tasks/scenarios.toml": "d0559898563cd8f684f11bd7a2d6a40c037668e4a54cca8f7d15e6a58e1bff12"
+  },
+  "lock_sha256": "b051fd075a020dcd255578e1a96e9545534e75017ca89c1482cc8c1d6f654ad8",
+  "protocol": "protocols/2026-12.md",
+  "protocol_body_sha256": "bd59e5238a377794b17b51a8dc4833dcfe1c6c4586f1c5cf695d22bff019ee3c",
+  "release_id": "2026-12"
+}
