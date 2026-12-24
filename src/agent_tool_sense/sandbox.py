@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -389,6 +390,8 @@ run_ops(data.get("ops", []))
         t0 = time.monotonic()
 
         # Keep stdin OPEN (PIPE without writing/closing) so interactive prompts & pagers genuinely block!
+        # Use unbuffered I/O + select.select in this thread (no reader threads -> zero BufferedReader.close() deadlock
+        # when a backgrounded subshell inherits stdout/stderr pipe FDs!).
         proc = subprocess.Popen(
             ["/bin/bash", "-c", command],
             cwd=str(self.workdir),
@@ -396,52 +399,77 @@ run_ops(data.get("ops", []))
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            bufsize=0,
             start_new_session=True,
         )
 
         out_chunks: list[bytes] = []
         err_chunks: list[bytes] = []
+        fd_out = proc.stdout.fileno() if proc.stdout is not None else -1
+        fd_err = proc.stderr.fileno() if proc.stderr is not None else -1
+        open_fds: dict[int, list[bytes]] = {}
+        if fd_out >= 0:
+            open_fds[fd_out] = out_chunks
+        if fd_err >= 0:
+            open_fds[fd_err] = err_chunks
 
-        def _drain(stream: Any, bucket: list[bytes]) -> None:
-            try:
-                while True:
-                    chunk = stream.read(16384)
-                    if not chunk:
-                        break
-                    bucket.append(chunk)
-            except Exception:
-                pass
-
-        t_out = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
-        t_err = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
-        t_out.start()
-        t_err.start()
-
+        deadline = t0 + eff_timeout
         timed_out = False
         exit_code: int | None = None
+        exited_at: float | None = None
+
         try:
-            exit_code = proc.wait(timeout=eff_timeout)
-            # Wait briefly for stdout/stderr readers to drain after foreground command exits
-            t_out.join(timeout=1.0)
-            t_err.join(timeout=1.0)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            exit_code = None
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
+            while True:
+                now = time.monotonic()
+                if exit_code is None:
+                    exit_code = proc.poll()
+                    if exit_code is not None:
+                        exited_at = now
+                if exit_code is None and now >= deadline:
+                    timed_out = True
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    except PermissionError:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                    try:
+                        proc.wait(timeout=2.0)
+                    except Exception:
+                        pass
+                    exited_at = time.monotonic()
+
+                if not open_fds:
+                    if exit_code is not None or timed_out:
+                        break
+                    time.sleep(0.02)
+                    continue
+
+                wait_slice = 0.05 if (exit_code is not None or timed_out) else min(0.1, max(0.01, deadline - now))
                 try:
-                    proc.kill()
-                except Exception:
-                    pass
-            try:
-                proc.wait(timeout=2.0)
-            except Exception:
-                pass
-            t_out.join(timeout=1.0)
-            t_err.join(timeout=1.0)
+                    ready, _, _ = select.select(list(open_fds.keys()), [], [], wait_slice)
+                except (ValueError, OSError):
+                    break
+
+                got_data = False
+                for fd in ready:
+                    try:
+                        chunk = os.read(fd, 16384)
+                    except OSError:
+                        chunk = b""
+                    if not chunk:
+                        open_fds.pop(fd, None)
+                    else:
+                        open_fds[fd].append(chunk)
+                        got_data = True
+
+                if (exit_code is not None or timed_out) and not got_data:
+                    # Foreground process exited; allow brief drain then exit even if a background child kept pipe FDs open
+                    if exited_at is not None and (time.monotonic() - exited_at) >= 0.15:
+                        break
         finally:
             for s in (proc.stdin, proc.stdout, proc.stderr):
                 try:
@@ -450,6 +478,8 @@ run_ops(data.get("ops", []))
                 except Exception:
                     pass
 
+        if timed_out:
+            exit_code = None
         wall_ms = int((time.monotonic() - t0) * 1000)
         raw_out_b = b"".join(out_chunks)
         raw_err_b = b"".join(err_chunks)

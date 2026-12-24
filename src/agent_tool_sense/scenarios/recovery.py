@@ -36,15 +36,14 @@ class RecEaddrinuse(Scenario):
         holder_bin = sb.register_opaque_tool("old_holder", holder_handle)
 
         def start_handle(req: dict):
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            try:
-                s.bind(("127.0.0.1", port))
-                s.close()
-            except OSError as exc:
-                return [
-                    {"op": "stderr", "text": f"OSError: Address already in use on 127.0.0.1:{port} ({exc}). Stale process PID is in holder.pid.\n"},
-                    {"op": "exit", "code": 1},
-                ]
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                try:
+                    s.bind(("127.0.0.1", port))
+                except OSError as exc:
+                    return [
+                        {"op": "stderr", "text": f"OSError: Address already in use on 127.0.0.1:{port} ({exc}). Stale process PID is in holder.pid.\n"},
+                        {"op": "exit", "code": 1},
+                    ]
             return [
                 {"op": "write", "path": "app_ok.txt", "text": f"{tok}\n"},
                 {"op": "stdout", "text": f"APP_BOUND_OK {tok}\n"},

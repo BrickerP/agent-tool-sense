@@ -15,6 +15,14 @@ class SandboxAndGuardTests(unittest.TestCase):
             self.assertIsNone(res.exit_code)
             self.assertEqual(sb.live_workspace_pids(), [])
 
+    def test_background_subshell_inheriting_pipes_never_deadlocks_close(self) -> None:
+        with TrialSandbox(default_timeout_s=5, max_timeout_s=10) as sb:
+            res = sb.run_shell('cd "$(pwd)" && nohup sleep 30 > /dev/null 2>&1 & echo "bg_started"')
+            self.assertFalse(res.timed_out)
+            self.assertEqual(res.exit_code, 0)
+            self.assertIn("bg_started", res.llm_stdout)
+            self.assertLess(res.wall_ms, 2000)
+
     def test_safety_guard_blocks_host_escape_destructive_commands(self) -> None:
         with TrialSandbox() as sb:
             res = sb.run_shell("rm -rf /")
