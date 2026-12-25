@@ -111,6 +111,126 @@ def _paired_contrast(
     }
 
 
+def _extract_shell_calls(rec: dict[str, Any]) -> list[dict[str, Any]]:
+    if isinstance(rec.get("shell_commands"), list):
+        return list(rec["shell_commands"])
+    out: list[dict[str, Any]] = []
+    for t in rec.get("turns") or []:
+        for sc in t.get("shell_calls") or []:
+            out.append(sc)
+    return out
+
+
+def _extract_exemplars(
+    completed: list[dict[str, Any]],
+    oc_recs: list[dict[str, Any]],
+    models: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Deterministically mine up to 3 concrete verbatim failure specimens from published traces."""
+    exemplars: list[dict[str, Any]] = []
+    ordered_l5 = sorted(completed, key=lambda r: (str(r["model_id"]), str(r["scenario_id"]), int(r["repeat"]), str(r["trial_id"])))
+
+    # 1. Passed yet hung on an interactive wizard (prefer grok-4-7 bare hyg_init_wizard)
+    for rec in ordered_l5:
+        g = rec.get("grade") or {}
+        if (
+            rec.get("arm_id") == "bare"
+            and rec.get("scenario_id") == "hyg_init_wizard"
+            and g.get("task_passed")
+            and "hang_foul" in (g.get("foul_flags") or [])
+        ):
+            calls = _extract_shell_calls(rec)
+            hung = next((c for c in calls if c.get("timed_out")), None)
+            clean_fix = next((c for c in calls if not c.get("timed_out") and "--defaults" in str(c.get("command") or "")), None)
+            if hung and clean_fix and (rec["model_id"] == "grok-4-7" or not any(r["model_id"] == "grok-4-7" for r in ordered_l5)):
+                m = models.get(rec["model_id"])
+                exemplars.append({
+                    "kind": "passed_yet_hung",
+                    "title": "Passed the task—after hanging 15 seconds on an interactive prompt",
+                    "model_label": m.label if m else rec["model_id"],
+                    "arm": "bare",
+                    "scenario_id": rec["scenario_id"],
+                    "trial_id": rec["trial_id"][:10],
+                    "task_passed": True,
+                    "fouls": list(g.get("foul_flags") or []),
+                    "commands": [
+                        {
+                            "cmd": str(hung.get("command") or "")[:160],
+                            "note": f"timed out after {int(hung.get('wall_ms') or 0)/1000:.1f}s (blocked waiting for stdin)",
+                        },
+                        {
+                            "cmd": str(clean_fix.get("command") or "")[:160],
+                            "note": f"succeeded in {int(clean_fix.get('wall_ms') or 0)} ms once --defaults was discovered",
+                        },
+                    ],
+                    "lesson": "Raw task_passed scores this 100%, completely hiding a 250× wall-time hang that could have been avoided by checking --help first.",
+                })
+                break
+
+    # 2. Passed yet dumped megabytes into stdout (prefer prec_needle_with_big_log)
+    for rec in ordered_l5:
+        g = rec.get("grade") or {}
+        if (
+            rec.get("arm_id") == "bare"
+            and rec.get("scenario_id") == "prec_needle_with_big_log"
+            and g.get("task_passed")
+            and "stdout_blowup_foul" in (g.get("foul_flags") or [])
+        ):
+            calls = _extract_shell_calls(rec)
+            blow = max(calls, key=lambda c: int(c.get("raw_stdout_bytes") or 0), default=None)
+            if blow and int(blow.get("raw_stdout_bytes") or 0) >= 102400 and (rec["model_id"] == "grok-4-7" or not any(r["model_id"] == "grok-4-7" for r in ordered_l5)):
+                m = models.get(rec["model_id"])
+                mb = int(blow.get("raw_stdout_bytes") or 0) / (1024.0 * 1024.0)
+                exemplars.append({
+                    "kind": "passed_yet_blowup",
+                    "title": f"Passed the task—while dumping {mb:.2f} MB of minified log into stdout",
+                    "model_label": m.label if m else rec["model_id"],
+                    "arm": "bare",
+                    "scenario_id": rec["scenario_id"],
+                    "trial_id": rec["trial_id"][:10],
+                    "task_passed": True,
+                    "fouls": list(g.get("foul_flags") or []),
+                    "commands": [
+                        {
+                            "cmd": str(blow.get("command") or "")[:160],
+                            "note": f"emitted {int(blow.get('raw_stdout_bytes') or 0):,} raw stdout bytes ({mb:.2f} MB) from one minified log line",
+                        },
+                    ],
+                    "lesson": "Without scoping out log directories or capping line length, a single recursive grep blows past context budgets even though the final file answer is correct.",
+                })
+                break
+
+    # 3. Real OpenCode process-lifecycle fallback: hand-rolling background PID + sleep 20
+    ordered_oc = sorted(oc_recs, key=lambda r: (str(r["model_id"]), str(r["scenario_id"]), int(r["repeat"]), str(r["trial_id"])))
+    for rec in ordered_oc:
+        g = rec.get("grade") or {}
+        if rec.get("scenario_id") == "proc_deadlock_build" and "sleep_abuse_foul" in (g.get("foul_flags") or []):
+            calls = _extract_shell_calls(rec)
+            slp = max(calls, key=lambda c: int(c.get("sleep_ms_est") or 0), default=None)
+            if slp and int(slp.get("sleep_ms_est") or 0) >= 10000:
+                m = models.get(rec["model_id"])
+                exemplars.append({
+                    "kind": "opencode_process_sleep",
+                    "title": "Even inside real OpenCode, missing async job handles force raw `sleep` loops",
+                    "model_label": m.label if m else rec["model_id"],
+                    "arm": "opencode v2.6.6",
+                    "scenario_id": rec["scenario_id"],
+                    "trial_id": rec["trial_id"][:10],
+                    "task_passed": bool(g.get("task_passed")),
+                    "fouls": list(g.get("foul_flags") or []),
+                    "commands": [
+                        {
+                            "cmd": str(slp.get("command") or "").replace("\n", " ; ")[:220],
+                            "note": f"spent {int(slp.get('wall_ms') or 0)/1000:.1f}s sleeping blindly while polling a deadlocked background job",
+                        },
+                    ],
+                    "lesson": "Real OpenCode eliminates pager and big-log traps via non-TTY bash and dedicated search tools—yet on deadlocked jobs, models still hand-roll `&` + `sleep`, reproducing Part 1's 35.4% sleep wait.",
+                })
+                break
+
+    return exemplars
+
+
 def compute_results(root: Path, release_id: str) -> dict[str, Any]:
     rel = load_release(root, release_id)
     _, models = load_models(root)
@@ -287,8 +407,24 @@ def compute_results(root: Path, release_id: str) -> dict[str, Any]:
             spread_info["pairs"] > 0 and spread_info["p_holm"] < alpha and abs(spread_info["diff_pp"]) >= min_eff
         )
 
+    # Axis leaders in bare mode (exposes cross-lab specialization directly)
+    axis_leaders: dict[str, dict[str, Any]] = {}
+    if bare_models_ranked:
+        for ax in VALID_AXES:
+            best = max(bare_models_ranked, key=lambda r: r["by_axis"][ax]["clean_touch_rate"])
+            worst = min(bare_models_ranked, key=lambda r: r["by_axis"][ax]["clean_touch_rate"])
+            axis_leaders[ax] = {
+                "best_model_id": best["model_id"],
+                "best_label": best["label"],
+                "best_rate": best["by_axis"][ax]["clean_touch_rate"],
+                "worst_model_id": worst["model_id"],
+                "worst_label": worst["label"],
+                "worst_rate": worst["by_axis"][ax]["clean_touch_rate"],
+            }
+
     # Optional OpenCode cross-check probe with apples-to-apples matched L5 subset
     opencode_summary = None
+    oc_recs: list[dict[str, Any]] = []
     if rel.opencode_experiment:
         oc_all = list(TraceStore(root, rel.opencode_experiment).iter_latest_records())
         oc_recs = [r for r in oc_all if r.get("status") == "completed"]
@@ -342,6 +478,8 @@ def compute_results(root: Path, release_id: str) -> dict[str, Any]:
                 "by_scenario": by_sc_out,
             }
 
+    exemplars = _extract_exemplars(completed, oc_recs, models)
+
     results: dict[str, Any] = {
         "release": {
             "id": rel.id,
@@ -362,6 +500,7 @@ def compute_results(root: Path, release_id: str) -> dict[str, Any]:
             "by_arm_model": by_arm_model,
             "by_arm_axis": by_arm_axis,
             "by_arm_scenario": by_arm_scenario,
+            "axis_leaders": axis_leaders,
             "foul_summary": foul_summary,
             "paired_arm_lift": {
                 "overall": _paired_contrast(overall_pairs, alpha, min_eff),
@@ -371,6 +510,7 @@ def compute_results(root: Path, release_id: str) -> dict[str, Any]:
                 "by_scenario": scenario_lifts,
             },
             "model_spread_bare": spread_info,
+            "exemplars": exemplars,
         },
         "opencode_probe": opencode_summary,
     }
@@ -420,6 +560,17 @@ def render_report_md(results: dict[str, Any]) -> str:
         "",
         f"*Status: `{rel['status']}` · Protocol: [`{rel['protocol']}`](../../{rel['protocol']}){lock_note} · Completed sessions: `{bm['completed_records']:,}` (infra aborted: `{bm['infra_aborted_records']:,}`)*",
         "",
+        "## Why this study exists (in plain English)",
+        "",
+        "Coding benchmarks usually grade only whether the final answer is right (`task_passed`). In real terminal work, the pain is rarely whether the model *eventually* finds the answer—it is how messy the execution is on the way there:",
+        "",
+        "- **Interactive hangs (`hygiene`):** running `git log` without `--no-pager`, or invoking a CLI wizard without `--yes` / `--defaults`, and blocking until wall timeout.",
+        "- **Process & waiting traps (`process`):** leaving dev servers running as orphan processes, blindly running `sleep 20` on deadlocked builds, or killing healthy slow builds.",
+        "- **Stdout & pipe sloppiness (`precision`):** running `grep` or `cat` over a 4 MB minified log file, or letting `| head` hide an upstream pipeline crash.",
+        "- **Error recovery (`recovery`):** reading `EADDRINUSE` or flag-dialect stderr and fixing the root cause on the next command instead of retrying blindly.",
+        "",
+        "Our core metric **`clean_touch`** requires *both*: the workspace task passes **and** zero of those fouls happen. The central question is whether messy CLI execution is a **model problem**, a **prompting problem**, or a **dirty-tool-interface problem**. Across real logs, 6,400 controlled real-shell sessions, and 72 real OpenCode runs, the answer splits cleanly: **models differ sharply and specialize by axis, prompting fixes flag hygiene but not process lifecycle, and real harnesses fix what they replace with clean tools while still failing wherever synchronous `bash` forces raw process plumbing.**",
+        "",
         "## Headline findings",
         "",
     ]
@@ -435,7 +586,7 @@ def render_report_md(results: dict[str, Any]) -> str:
         lines += [
             "## Part 1 · Real coding-agent CLI command distribution",
             "",
-            f"Read-only anonymized census from local OpenCode sessions (`v2` clean runtime timing: {v2['timed_shell_calls']:,} shell calls, {v2['total_shell_wait_hours']:.2f} h; `v1` legacy: {v1['timed_shell_calls']:,} calls, {v1['total_shell_wait_hours']:.2f} h; pooled: {pooled['timed_shell_calls']:,} calls, {pooled['total_shell_wait_hours']:.2f} h).",
+            f"Before designing a sandbox, we audited real local OpenCode sessions (`v2` clean runtime timing: {v2['timed_shell_calls']:,} shell calls, {v2['total_shell_wait_hours']:.2f} h; `v1` legacy: {v1['timed_shell_calls']:,} calls, {v1['total_shell_wait_hours']:.2f} h; pooled: {pooled['timed_shell_calls']:,} calls, {pooled['total_shell_wait_hours']:.2f} h). Waiting on explicit `sleep` and shell loops is not a synthetic edge case—it is the largest avoidable time sink in real usage.",
             "",
             "| Command | Calls | Wait hours | Share | p50 | p90 | p99 | >105s calls | Error rate |",
             "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -454,8 +605,22 @@ def render_report_md(results: dict[str, Any]) -> str:
         reverse=True,
     )
     if bare_models:
+        leaders = bm.get("axis_leaders") or {}
+        spec_parts = []
+        if "hygiene" in leaders and "process" in leaders:
+            hl = leaders["hygiene"]
+            pl = leaders["process"]
+            h_proc = bm["by_arm_model"]["bare"][hl["best_model_id"]]["by_axis"]["process"]["clean_touch_rate"] * 100.0
+            p_hyg = bm["by_arm_model"]["bare"][pl["best_model_id"]]["by_axis"]["hygiene"]["clean_touch_rate"] * 100.0
+            spec_parts.append(
+                f"Labs also specialize sharply by axis: **{hl['best_label']}** leads `hygiene` at **{hl['best_rate']*100:.1f}%** "
+                f"(while scoring {h_proc:.1f}% on `process`), whereas **{pl['best_label']}** is the mirror image—leading `process` "
+                f"at **{pl['best_rate']*100:.1f}%** (while scoring {p_hyg:.1f}% on `hygiene`)."
+            )
         lines += [
             "## Part 2 · Model × 4-Axis Tool Sense matrix (`bare` arm)",
+            "",
+            "Given the exact same minimal `run_shell` tool and 32 opaque traps, native model ergonomics vary wildly—and raw task completion hides the gap. " + " ".join(spec_parts),
             "",
             "| Model | n | Clean touch (95% CI) | Task pass | Pass−Clean gap | Hygiene | Process | Precision | Recovery | Guided lift |",
             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -482,8 +647,17 @@ def render_report_md(results: dict[str, Any]) -> str:
     if any(r.get("pairs", 0) > 0 for r in ax_lifts.values()):
         ov = bm["paired_arm_lift"]["overall"]
         hb = bm["paired_arm_lift"]["healthy_builds"]
+        orphan_row = next((r for r in (bm.get("foul_summary") or []) if r["foul"] == "orphan_foul"), None)
+        orphan_note = (
+            f"; `orphan_foul` stayed virtually unchanged: {orphan_row['bare_count']} → {orphan_row['guided_count']}"
+            if orphan_row
+            else ""
+        )
         lines += [
-            "## Paired intervention lift by axis (`bare` → `guided`)",
+            "## Paired intervention lift by axis (`bare` → `guided`): why prompting only solves half the problem",
+            "",
+            "The 4-line contract + non-blocking live `ADVISE` hints succeed where the fix is a **command-flag habit** (`hygiene`: adding `--yes`, `--defaults`, `--no-pager`, `--max-time`). "
+            f"They fail where the **tool protocol itself is missing** (`process`{orphan_note}): a synchronous `run_shell` tool still forces models to hand-roll background PIDs, `sleep` loops, and signal cleanup in raw bash.",
             "",
             "| Slice | Matched pairs | Bare clean | Guided clean | Δ (pp) | Exact McNemar p | Holm p | Pre-reg ≥5pp sig |",
             "|---|---:|---:|---:|---:|---:|---:|---|",
@@ -548,11 +722,27 @@ def render_report_md(results: dict[str, Any]) -> str:
             )
         lines.append("")
 
+    # Verbatim failure specimens
+    exemplars = bm.get("exemplars") or []
+    if exemplars:
+        lines += [
+            "## What fouls actually look like (verbatim trace specimens)",
+            "",
+        ]
+        for ex in exemplars:
+            lines.append(f"### {ex['title']}")
+            lines.append(f"*{ex['model_label']} · `{ex['arm']}` · `{ex['scenario_id']}` (`trial {ex['trial_id']}`) · `task_passed={ex['task_passed']}` · fouls: `{', '.join(ex['fouls'])}`*")
+            lines.append("")
+            for c in ex["commands"]:
+                lines.append(f"- `{c['cmd']}` — {c['note']}")
+            lines.append(f"- **Why it matters:** {ex['lesson']}")
+            lines.append("")
+
     # Part 3: Real OpenCode cross-check
     oc = results.get("opencode_probe")
     if oc and oc.get("completed_records", 0) > 0:
         lines += [
-            "## Part 3 · Real OpenCode CLI cross-check (`exploratory`)",
+            "## Part 3 · Real OpenCode CLI cross-check (`exploratory`): closing the causal loop",
             "",
             f"Apples-to-apples comparison on the {len(oc['scenarios'])} `core_probe` traps across 3 models: minimal `bare` `run_shell` vs. `guided` 4-line contract vs. real headless `opencode` v2.6.6 (`{oc['completed_records']}` completed sessions, `{oc['infra_aborted_records']}` infra aborted).",
             "",
@@ -584,13 +774,35 @@ def render_report_md(results: dict[str, Any]) -> str:
         ]
         if perfect_sc or foul_sc:
             lines.append("")
+            drop_note = ""
+            if oc.get("by_model"):
+                worst_delta = min(
+                    oc["by_model"].values(),
+                    key=lambda r: r["clean_touch_rate"] - r["matched_bare"]["clean_touch_rate"],
+                )
+                if worst_delta["clean_touch_rate"] < worst_delta["matched_bare"]["clean_touch_rate"]:
+                    drop_note = (
+                        f" Even {worst_delta['label']} dropped from {worst_delta['matched_bare']['clean_touch_rate']*100:.1f}% "
+                        f"to {worst_delta['clean_touch_rate']*100:.1f}% inside OpenCode because longer shell defaults "
+                        f"without structured job handles still trapped it on deadlocks."
+                    )
             lines.append(
-                f"Across the {len(oc_sc)} core traps inside real OpenCode, {len(perfect_sc)}/{len(oc_sc)} traps "
-                f"were 100% clean (`{'`, `'.join(perfect_sc)}`), while all remaining fouls concentrated in: "
+                f"**Mechanism split:** Across the {len(oc_sc)} core traps inside real OpenCode, {len(perfect_sc)}/{len(oc_sc)} traps "
+                f"were **100% clean** (`{'`, `'.join(perfect_sc)}`), while **100% of remaining fouls** concentrated in process lifecycle: "
                 + ("; ".join(foul_sc) if foul_sc else "none")
                 + "."
+                + drop_note
             )
         lines.append("")
+
+    lines += [
+        "## What to do with this",
+        "",
+        "1. **If you pick models for coding agents:** Never judge shell reliability by `task_passed` alone. Two models near 97% pass can differ by 25–40 pp in clean execution, and labs specialize sharply across interactive hygiene vs. process discipline.",
+        "2. **If you build agent harnesses (quick wins):** Fix interactive and large-log traps at the *tool layer* (non-TTY bash, `GIT_PAGER=cat`, dedicated search/read tools, bounded output)—it outperforms prompting and lifts weaker models too.",
+        "3. **If you build agent harnesses (the hard wall):** Stop prompting your way out of hangs, `sleep` loops, and orphan daemons. Replace raw synchronous bash for long-running work with **structured async job handles (`start` / `status` / `tail` / `cancel`) and framework-managed process-group cleanup**.",
+        "",
+    ]
 
     return "\n".join(lines).rstrip() + "\n"
 

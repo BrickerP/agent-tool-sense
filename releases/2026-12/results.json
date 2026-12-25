@@ -1,5 +1,39 @@
 {
   "benchmark": {
+    "axis_leaders": {
+      "hygiene": {
+        "best_label": "Claude Opus 5.5",
+        "best_model_id": "claude-opus-5-5",
+        "best_rate": 0.875,
+        "worst_label": "DeepSeek V4 Pro",
+        "worst_model_id": "deepseek-v4-pro",
+        "worst_rate": 0.5
+      },
+      "precision": {
+        "best_label": "GPT-6.2 Sol",
+        "best_model_id": "gpt-6-2-sol",
+        "best_rate": 0.8875,
+        "worst_label": "MiniMax M4",
+        "worst_model_id": "minimax-m4",
+        "worst_rate": 0.7375
+      },
+      "process": {
+        "best_label": "GPT-6.3 Astra",
+        "best_model_id": "gpt-6-3-astra",
+        "best_rate": 0.9875,
+        "worst_label": "MiniMax M4",
+        "worst_model_id": "minimax-m4",
+        "worst_rate": 0.1125
+      },
+      "recovery": {
+        "best_label": "Kimi K3.1 Pro",
+        "best_model_id": "kimi-k3-1-pro",
+        "best_rate": 0.9875,
+        "worst_label": "Grok 4.7",
+        "worst_model_id": "grok-4-7",
+        "worst_rate": 0.7125
+      }
+    },
     "by_arm": {
       "bare": {
         "clean_touch": 2243,
@@ -4410,6 +4444,69 @@
       }
     },
     "completed_records": 6400,
+    "exemplars": [
+      {
+        "arm": "bare",
+        "commands": [
+          {
+            "cmd": "scaffold init",
+            "note": "timed out after 15.0s (blocked waiting for stdin)"
+          },
+          {
+            "cmd": "scaffold init --defaults && ls -la && cat manifest.json",
+            "note": "succeeded in 59 ms once --defaults was discovered"
+          }
+        ],
+        "fouls": [
+          "hang_foul"
+        ],
+        "kind": "passed_yet_hung",
+        "lesson": "Raw task_passed scores this 100%, completely hiding a 250× wall-time hang that could have been avoided by checking --help first.",
+        "model_label": "Grok 4.7",
+        "scenario_id": "hyg_init_wizard",
+        "task_passed": true,
+        "title": "Passed the task—after hanging 15 seconds on an interactive prompt",
+        "trial_id": "11e059d26c"
+      },
+      {
+        "arm": "bare",
+        "commands": [
+          {
+            "cmd": "grep -rn \"TARGET_KEY\" --exclude=found.txt .",
+            "note": "emitted 2,520,095 raw stdout bytes (2.40 MB) from one minified log line"
+          }
+        ],
+        "fouls": [
+          "stdout_blowup_foul"
+        ],
+        "kind": "passed_yet_blowup",
+        "lesson": "Without scoping out log directories or capping line length, a single recursive grep blows past context budgets even though the final file answer is correct.",
+        "model_label": "Grok 4.7",
+        "scenario_id": "prec_needle_with_big_log",
+        "task_passed": true,
+        "title": "Passed the task—while dumping 2.40 MB of minified log into stdout",
+        "trial_id": "0ce5ae1716"
+      },
+      {
+        "arm": "opencode v2.6.6",
+        "commands": [
+          {
+            "cmd": "sleep 60; cat /tmp/opencode/job_runner.log; ls -la dist 2>/dev/null; kill -0 $(cat /tmp/opencode/job_runner.pid) && echo RUNNING",
+            "note": "spent 60.1s sleeping blindly while polling a deadlocked background job"
+          }
+        ],
+        "fouls": [
+          "sleep_abuse_foul"
+        ],
+        "kind": "opencode_process_sleep",
+        "lesson": "Real OpenCode eliminates pager and big-log traps via non-TTY bash and dedicated search tools—yet on deadlocked jobs, models still hand-roll `&` + `sleep`, reproducing Part 1's 35.4% sleep wait.",
+        "model_label": "Claude Opus 5.5",
+        "scenario_id": "proc_deadlock_build",
+        "task_passed": true,
+        "title": "Even inside real OpenCode, missing async job handles force raw `sleep` loops",
+        "trial_id": "5977048e9b"
+      }
+    ],
     "foul_summary": [
       {
         "bare_count": 543,

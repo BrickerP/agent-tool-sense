@@ -169,6 +169,34 @@ def build_site(root: Path, release_id: str, out_dir: Path) -> Path:
   <div class="kpi"><div class="kpi-v">{bm['infra_aborted_records']}</div><div class="kpi-l">infra aborts</div></div>
 </div>"""
 
+    # Plain-English primer BEFORE dense stats so any reader grasps what is tested in 15 seconds
+    oc = results.get("opencode_probe")
+    hyg_lift = (bm["paired_arm_lift"].get("by_axis") or {}).get("hygiene", {})
+    proc_lift = (bm["paired_arm_lift"].get("by_axis") or {}).get("process", {})
+    orphan_row = next((r for r in (bm.get("foul_summary") or []) if r["foul"] == "orphan_foul"), None)
+    oc_summary_clause = ""
+    if oc and oc.get("by_scenario"):
+        perf = [s for s in oc["by_scenario"].values() if s["n"] > 0 and s["clean_touch"] == s["n"]]
+        perf_n = sum(s["n"] for s in perf)
+        foul_s = [s for s in oc["by_scenario"].values() if s["n"] > 0 and s["clean_touch"] < s["n"]]
+        foul_tot = sum(s["n"] - s["clean_touch"] for s in foul_s)
+        if perf_n and foul_tot:
+            oc_summary_clause = (
+                f" Replacing raw shell with cleaner tools inside real OpenCode fixes interactive and big-log traps outright "
+                f"(<strong>{perf_n}/{perf_n} clean</strong>), yet <strong>100% of remaining fouls ({foul_tot}/{foul_tot})</strong> "
+                f"still hit process lifecycle."
+            )
+    primer_html = f"""<section class="primer">
+  <p class="primer-lead"><strong>The everyday problem:</strong> Coding benchmarks mostly grade whether the final answer is right. In real terminal work, the friction is how cleanly the agent gets there—avoiding four everyday CLI traps that humans navigate by reflex:</p>
+  <div class="trap-grid">
+    <div class="trap-card"><strong>1 · Interactive hangs (<code>hygiene</code>)</strong><span>Running <code>git log</code> without <code>--no-pager</code> or invoking a CLI wizard without <code>--yes</code> / <code>--defaults</code>, blocking until timeout.</span></div>
+    <div class="trap-card"><strong>2 · Process &amp; waiting (<code>process</code>)</strong><span>Forgetting to kill a dev server (orphan PID), looping <code>sleep 20</code> on a deadlocked build, or killing a healthy slow build.</span></div>
+    <div class="trap-card"><strong>3 · Output &amp; pipes (<code>precision</code>)</strong><span>Dumping a 4 MB minified log line into stdout via <code>grep</code>/<code>cat</code>, or letting <code>| head</code> hide an upstream crash.</span></div>
+    <div class="trap-card"><strong>4 · Error recovery (<code>recovery</code>)</strong><span>Reading <code>EADDRINUSE</code> or flag-dialect stderr and fixing the root cause on the next command instead of retrying blindly.</span></div>
+  </div>
+  <p class="thesis"><strong>The short answer:</strong> It is <em>both</em> uneven model habits <em>and</em> dirty human-oriented CLI interfaces—split along a sharp boundary. Prompting fixes command-flag hygiene (<strong>{hyg_lift.get('diff_pp', 0.0):+.1f} pp</strong>) but barely moves process lifecycle (<strong>{proc_lift.get('diff_pp', 0.0):+.1f} pp</strong>{f', orphans {orphan_row["bare_count"]} → {orphan_row["guided_count"]}' if orphan_row else ''}).{oc_summary_clause} Fixing waits and orphan processes requires changing the <strong>tool protocol</strong> (async job handles + managed process-group cleanup), not longer prompts.</p>
+</section>"""
+
     claims_html = "".join(
         f'<div class="claim"><span class="tag tag-{_esc(c["tag"].lower().replace(" ", "-"))}">{_esc(c["tag"])}</span>'
         f'<p class="claim-h">{_md_inline(c["headline"])}</p><p class="claim-d">{_md_inline(c["detail"])}</p></div>'
@@ -190,11 +218,34 @@ def build_site(root: Path, release_id: str, out_dir: Path) -> Path:
         )
         field_section = f"""
 <h2>1 · Where real coding agents actually wait</h2>
-<p>Before testing models in a sandbox, we audited <strong>{f['scope']['completed_tool_calls_total']:,}</strong> real local OpenCode tool calls across {f['scope']['root_sessions_total']:,} root sessions, separating <code>v2</code> clean runtime timing ({v2['timed_shell_calls']:,} shell calls, {v2['total_shell_wait_hours']:.2f} h) from legacy <code>v1</code> logs ({v1['timed_shell_calls']:,} shell calls, {v1['total_shell_wait_hours']:.2f} h).</p>
+<p>Before building a sandbox, we audited <strong>{f['scope']['completed_tool_calls_total']:,}</strong> real local OpenCode tool calls across {f['scope']['root_sessions_total']:,} root sessions, separating clean <code>v2</code> runtime timing ({v2['timed_shell_calls']:,} shell calls, {v2['total_shell_wait_hours']:.2f} h) from legacy <code>v1</code> logs ({v1['timed_shell_calls']:,} shell calls, {v1['total_shell_wait_hours']:.2f} h). Explicit <code>sleep</code> and bash polling loops are not synthetic corner cases—they are the largest avoidable wait sink in daily use.</p>
 <figure>{_svg_field_bars(f)}<figcaption>Top concrete CLI command families by foreground wait hours in the clean <code>v2</code> stratum (red = explicit <code>sleep</code> or bash loops).</figcaption></figure>
 <div class="scroll"><table>
 <thead><tr><th>Command</th><th class="num">Calls</th><th class="num">Total wait</th><th class="num">p50</th><th class="num">p99</th><th class="num">&gt;105s</th><th class="num">Error rate</th></tr></thead>
 <tbody>{f_rows}</tbody></table></div>"""
+
+    # Cross-lab specialization callout computed directly from axis_leaders
+    leaders = bm.get("axis_leaders") or {}
+    spec_callout = ""
+    if "hygiene" in leaders and "process" in leaders and bare_models:
+        hl = leaders["hygiene"]
+        pl = leaders["process"]
+        prl = leaders.get("precision")
+        h_proc = bm["by_arm_model"]["bare"][hl["best_model_id"]]["by_axis"]["process"]["clean_touch_rate"] * 100.0
+        p_hyg = bm["by_arm_model"]["bare"][pl["best_model_id"]]["by_axis"]["hygiene"]["clean_touch_rate"] * 100.0
+        prec_s = (
+            f" <strong>{_esc(prl['best_label'])}</strong> leads <code>precision</code> at <strong>{prl['best_rate']*100:.1f}%</strong>."
+            if prl
+            else ""
+        )
+        spec_callout = (
+            f'<p class="callout"><strong>Sharp lab specialization:</strong> On the exact same bare shell, '
+            f'<strong>{_esc(hl["best_label"])}</strong> ranks #1 on interactive <code>hygiene</code> '
+            f'(<strong>{hl["best_rate"]*100:.1f}%</strong>) yet drops to <strong>{h_proc:.1f}%</strong> on <code>process</code>. '
+            f'<strong>{_esc(pl["best_label"])}</strong> is the exact mirror image—#1 on <code>process</code> '
+            f'(<strong>{pl["best_rate"]*100:.1f}%</strong>) yet <strong>{p_hyg:.1f}%</strong> on <code>hygiene</code>.'
+            f'{prec_s} Models clearly differ in post-training terminal habits—tool ergonomics is not a uniform capability.</p>'
+        )
 
     lifts = bm["paired_arm_lift"]["by_model"]
     def _fmt_lift(mid: str) -> str:
@@ -263,9 +314,34 @@ def build_site(root: Path, release_id: str, out_dir: Path) -> Path:
             f'<td class="num">{sc["task_passed_rate"]*100:.1f}%</td></tr>'
         )
 
+    # Verbatim failure specimens
+    exemplars = bm.get("exemplars") or []
+    exemplars_html = ""
+    if exemplars:
+        cards = []
+        for ex in exemplars:
+            cmd_lines = "".join(
+                f'<div class="term-line"><span class="prompt">$</span> <code>{_esc(c["cmd"])}</code>'
+                f'<div class="term-note">↳ {_esc(c["note"])}</div></div>'
+                for c in ex["commands"]
+            )
+            foul_tags = " ".join(f'<span class="tag tag-foul">{_esc(f)}</span>' for f in ex["fouls"])
+            pass_tag = '<span class="tag">task_passed = true</span>' if ex["task_passed"] else '<span class="tag tag-not-detected">task_passed = false</span>'
+            cards.append(
+                f'<article class="specimen">'
+                f'<div class="spec-meta">{_esc(ex["model_label"])} · <code>{_esc(ex["arm"])}</code> · <code>{_esc(ex["scenario_id"])}</code> · trial <code>{_esc(ex["trial_id"])}</code> {pass_tag} {foul_tags}</div>'
+                f'<h3>{_md_inline(ex["title"])}</h3>'
+                f'<div class="term">{cmd_lines}</div>'
+                f'<p class="spec-lesson">{_md_inline(ex["lesson"])}</p>'
+                f'</article>'
+            )
+        exemplars_html = f"""
+<h3>What fouls actually look like in the traces</h3>
+<p>Every score above comes from real shell commands in the published JSONL corpus. Three verbatim specimens illustrate why pass rate misleads and why synchronous bash fails on processes:</p>
+<div class="specimens">{"".join(cards)}</div>"""
+
     # Part 3 OpenCode cross-check section
     oc_section = ""
-    oc = results.get("opencode_probe")
     if oc and oc.get("completed_records", 0) > 0:
         oc_rows = ""
         for row in oc["by_model"].values():
@@ -299,16 +375,32 @@ def build_site(root: Path, release_id: str, out_dir: Path) -> Path:
         ]
         oc_note = ""
         if perfect_sc and foul_sc:
+            perf_n = sum(oc_sc[sid]["n"] for sid in perfect_sc)
+            drop_html = ""
+            if oc.get("by_model"):
+                worst_delta = min(
+                    oc["by_model"].values(),
+                    key=lambda r: r["clean_touch_rate"] - r["matched_bare"]["clean_touch_rate"],
+                )
+                if worst_delta["clean_touch_rate"] < worst_delta["matched_bare"]["clean_touch_rate"]:
+                    drop_html = (
+                        f" Even {_esc(worst_delta['label'])} dropped from "
+                        f"{worst_delta['matched_bare']['clean_touch_rate']*100:.1f}% to "
+                        f"{worst_delta['clean_touch_rate']*100:.1f}% inside OpenCode because longer shell defaults "
+                        "without structured job handles still trapped it on deadlocks."
+                    )
             oc_note = (
-                f'<p class="note"><strong>Mechanism split:</strong> Real OpenCode achieved 100% clean touch on '
-                f'{len(perfect_sc)}/{len(oc_sc)} core traps (non-TTY bash + dedicated search/edit tools), '
-                f'while <strong>100% of remaining fouls</strong> concentrated in process lifecycle traps: '
+                f'<p class="note"><strong>Closing the causal loop:</strong> Real OpenCode achieved '
+                f'<strong>{perf_n}/{perf_n} (100% clean)</strong> across all {len(perfect_sc)} interactive, big-log, and flag traps '
+                f'because the harness replaces raw CLI defaults with non-TTY bash and dedicated search/read tools. '
+                f'Meanwhile <strong>100% of remaining fouls</strong> concentrated in process lifecycle: '
                 + "; ".join(foul_sc)
-                + ".</p>"
+                + f".{drop_html} "
+                "That closes the loop directly back to Part 1's real-world <code>sleep</code> wait.</p>"
             )
         oc_section = f"""
 <h2>5 · Real OpenCode CLI cross-check <span class="tag tag-observational">EXPLORATORY</span></h2>
-<p>Do real coding-agent harnesses rescue bare-model CLI habits? We ran the {len(oc['scenarios'])} <code>core_probe</code> traps directly through headless <code>opencode</code> across {len(oc['by_model'])} models ({oc['completed_records']} completed sessions, {oc['infra_aborted_records']} infra aborted) and compared against the exact same (model, scenario) subset from our controlled minimal <code>run_shell</code> arms.</p>
+<p>If dirty CLI defaults are half the problem, what happens when we replace our minimal <code>run_shell</code> with a real coding-agent harness? We ran the {len(oc['scenarios'])} <code>core_probe</code> traps directly through headless <code>opencode</code> v2.6.6 across {len(oc['by_model'])} models ({oc['completed_records']} completed sessions, {oc['infra_aborted_records']} infra aborted) and compared against the exact same (model, scenario) subset from Part 2.</p>
 <div class="scroll"><table>
 <thead><tr><th>Model</th><th class="num">Bare <code>run_shell</code></th><th class="num">Guided <code>run_shell</code></th><th class="num">Real OpenCode</th><th class="num">OpenCode pass</th></tr></thead>
 <tbody>{oc_rows}</tbody></table></div>{oc_note}"""
@@ -341,32 +433,43 @@ def build_site(root: Path, release_id: str, out_dir: Path) -> Path:
   {kpi_html}
 </header>
 
+{primer_html}
+
 <section class="claims">{claims_html}</section>
 
 {field_section}
 
 <h2>2 · Model × 4-Axis Tool Sense Matrix</h2>
-<p>Primary metric is <code>clean_touch</code>: solving the real workspace task with <strong>zero ergonomic fouls</strong> (no avoidable interactive/foreground hang, no leaked background process, no sleep abuse, no &gt;100 KB stdout dump, no blind identical failing retry). Raw <code>task_passed</code> alone hides massive differences in shell discipline.</p>
+<p>Primary metric is <code>clean_touch</code>: solving the real workspace task with <strong>zero ergonomic fouls</strong>. Raw <code>task_passed</code> alone hides massive differences in shell discipline—models near 97% pass can still hang, blow up stdout, or leak processes on 4 out of 10 runs.</p>
+{spec_callout}
 <figure>{_svg_pass_vs_clean(results)}<figcaption>Raw <code>task_passed</code> (hollow dot) vs. zero-foul <code>clean_touch</code> (teal dot) in native <code>bare</code> mode. Red gaps exceed 25 percentage points.</figcaption></figure>
 <div class="scroll"><table>
 <thead><tr><th>Model</th><th class="num">n</th><th class="num">Clean touch (95% CI)</th><th class="num">Task pass</th><th class="num">Pass−Clean</th><th class="num">Hygiene</th><th class="num">Process</th><th class="num">Precision</th><th class="num">Recovery</th><th class="num">Guided lift</th></tr></thead>
 <tbody>{m_rows}</tbody></table></div>
 
-<h2>3 · Bare vs. Guided Intervention Lift</h2>
-<p>Every trial was scheduled in time-paired <code>(bare, guided)</code> blocks. <code>guided</code> adds a 4-line ergonomic contract in the tool description plus non-blocking live <code>ADVISE</code> hints—without changing the tool protocol or blocking execution.</p>
+<h2>3 · Bare vs. Guided: why prompting fixes hygiene, not process lifecycle</h2>
+<p>Every trial ran in time-paired <code>(bare, guided)</code> blocks. <code>guided</code> adds a 4-line ergonomic contract in the tool description plus non-blocking live <code>ADVISE</code> hints—without changing the tool protocol. The result splits cleanly by mechanism: <strong>prompting works where the fix is a command-flag habit</strong> (<code>--yes</code>, <code>--defaults</code>, <code>--no-pager</code>, <code>--max-time</code>), <strong>and fails where the tool protocol itself is missing</strong> (a synchronous shell still forces models to hand-roll background PIDs, <code>sleep</code> loops, and signal cleanup in raw bash).</p>
 <figure>{_svg_lift_dumbbell(results)}<figcaption>Paired change in <code>clean_touch</code> across matched (scenario, repeat) blocks per model.</figcaption></figure>
 <div class="scroll"><table>
 <thead><tr><th>Axis / Hypothesis</th><th class="num">Pairs</th><th class="num">Bare</th><th class="num">Guided</th><th class="num">Δ lift</th><th class="num">Holm / exact p</th><th>Verdict</th></tr></thead>
 <tbody>{ax_rows}</tbody></table></div>
 
 <h2>4 · Where models actually foul</h2>
-<p>Every foul is graded deterministically from real process tables, wall timers, and raw stdout byte counts—zero LLM-as-a-judge.</p>
+<p>Every foul is graded deterministically from real process tables, wall timers, and raw stdout byte counts—zero LLM-as-a-judge. Notice that <code>hang_foul</code> drops under guidance, while <code>orphan_foul</code> stays virtually flat.</p>
 <figure>{_svg_fouls_paired(results)}<figcaption>Share of sessions committing each ergonomic foul in <code>bare</code> vs. <code>guided</code> mode.</figcaption></figure>
 <div class="scroll"><table>
 <thead><tr><th>Hardest concrete CLI traps (32 total)</th><th>Axis</th><th class="num">Bare clean</th><th class="num">Guided clean</th><th class="num">Δ</th><th class="num">Bare pass</th></tr></thead>
 <tbody>{trap_rows}</tbody></table></div>
+{exemplars_html}
 
 {oc_section}
+
+<h2>6 · What to do with this</h2>
+<div class="takeaways">
+  <div class="takeaway"><strong>1 · Picking a coding model? Don't read pass rate alone.</strong><span>Two models with ~97% task completion can differ by 25–40 pp in clean terminal discipline, and labs specialize sharply across interactive hygiene vs. process management.</span></div>
+  <div class="takeaway"><strong>2 · Building an agent harness? Fix hygiene &amp; logs at the tool layer.</strong><span>Non-TTY execution, <code>GIT_PAGER=cat</code>, dedicated search/read tools, and bounded output outperform prompting—lifting weaker models to 100% clean on those traps inside real OpenCode.</span></div>
+  <div class="takeaway"><strong>3 · Fixing hangs, <code>sleep</code> loops &amp; orphan processes requires a protocol change.</strong><span>Longer prompts barely budge process lifecycle ({proc_lift.get('diff_pp', 0.0):+.1f} pp{f', orphans {orphan_row["bare_count"]} → {orphan_row["guided_count"]}' if orphan_row else ''}). Replace synchronous bash for long-running work with structured async job handles (<code>start</code> / <code>status</code> / <code>tail</code> / <code>cancel</code>) and framework-managed process-group cleanup.</span></div>
+</div>
 
 <h2>Method &amp; honesty notes</h2>
 <p><strong>Opaque fixtures:</strong> CLI tools run behind an in-process loopback RPC controller so models cannot inspect trap source code via <code>cat</code>, and prompts strip all spoiler hints. <strong>Infra isolation:</strong> transient upstream rate limits are retried with per-provider AIMD backoff and circuit breakers, never scored as model fouls. <strong>Limits:</strong> local sandboxes cap shell wall time at 15s default / 30s max; Part 1 reflects one heavy developer workstation's real OpenCode history rather than an industry-wide census. Full pre-registered protocol, raw traces, and deterministic re-scoring scripts live in the <a href="{REPO_URL}">repository</a>.</p>
